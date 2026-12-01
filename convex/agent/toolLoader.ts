@@ -1,5 +1,5 @@
 import { ActionCtx } from '../_generated/server';
-import { api, internal } from '../_generated/api';
+import { internal } from '../_generated/api';
 import { Doc, Id } from '../_generated/dataModel';
 import { createTool } from '@convex-dev/agent';
 import { jsonSchema } from 'ai';
@@ -71,9 +71,8 @@ export async function loadTools(
 
   // Load tools from enabled MCP servers
   try {
-    const mcpServers: Array<{ name: string; url?: string; _id: any }> =
-      // @ts-expect-error Deep type instantiation in generated API types
-      await ctx.runQuery(api.mcpServers.getEnabledApproved);
+    const mcpServers: Array<{ name: string; url?: string; _id: Id<'mcpServers'> }> =
+      await ctx.runQuery(internal.mcpServers.getEnabledApprovedInternal);
 
     for (const server of mcpServers) {
       if (!server.url) continue;
@@ -118,8 +117,8 @@ export async function loadTools(
   // Add agent-to-agent interaction tools if multi-agent
   if (agentId) {
     try {
-      const allAgents: Array<{ _id: any; name: string; status: string }> =
-        await ctx.runQuery(api.agents.list);
+      const allAgents: Array<{ _id: Id<'agents'>; name: string; status: string }> =
+        await ctx.runQuery(internal.agents.listAll);
       const peerAgents = allAgents.filter(
         (a) => (a._id as string) !== (agentId as string) && a.status !== 'error'
       );

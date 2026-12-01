@@ -1,24 +1,57 @@
 'use node';
 
-import { action } from './_generated/server';
-import { v } from 'convex/values';
+import { action, internalAction } from './_generated/server';
+import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
+import { requireSyncboardAction } from './lib/syncboardAction';
+import { rateLimiter } from './rateLimits';
 
 /**
  * X/Twitter Actions (Node.js runtime)
  *
  * Actions that require process.env for X API credentials.
  * Queries and mutations live in xTwitter.ts (V8 runtime).
+ * All public actions require a valid SyncBoard session.
  */
+
+async function searchRecentTweetsHelper(query: string, maxResults?: number) {
+  const bearerToken = process.env.X_BEARER_TOKEN;
+  if (!bearerToken) {
+    throw new Error('X_BEARER_TOKEN not configured');
+  }
+
+  const boundedMax = Math.min(Math.max(maxResults ?? 20, 10), 100);
+  const url = `https://api.twitter.com/2/tweets/search/recent?query=${encodeURIComponent(query)}&max_results=${boundedMax}&tweet.fields=author_id,created_at,public_metrics&expansions=author_id&user.fields=username,name,profile_image_url`;
+
+  const response: Response = await fetch(url, {
+    headers: { Authorization: `Bearer ${bearerToken}` },
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`X API search failed: ${errorText}`);
+  }
+
+  return await response.json();
+}
 
 // Post a tweet
 export const postTweet = action({
   args: {
+    sessionToken: v.string(),
     text: v.string(),
     replyToTweetId: v.optional(v.string()),
   },
   returns: v.any(),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `x_post_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     // Check if X integration is enabled and posting is allowed
     const config = await ctx.runQuery(internal.xTwitter.getConfigInternal);
     if (!config?.enabled || !config?.postFromAgent) {
@@ -32,7 +65,9 @@ export const postTweet = action({
     const accessTokenSecret = process.env.X_ACCESS_TOKEN_SECRET;
 
     if (!apiKey || !apiSecret || !accessToken || !accessTokenSecret) {
-      throw new Error('X/Twitter credentials not configured. Set X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET in Convex environment.');
+      throw new Error(
+        'X/Twitter credentials not configured. Set X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET in Convex environment.'
+      );
     }
 
     // Build request body
@@ -83,10 +118,19 @@ export const postTweet = action({
 // Read mentions (for auto-reply feature)
 export const fetchMentions = action({
   args: {
+    sessionToken: v.string(),
     sinceId: v.optional(v.string()),
   },
   returns: v.any(),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `x_mentions_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     const bearerToken = process.env.X_BEARER_TOKEN;
     if (!bearerToken) {
       throw new Error('X_BEARER_TOKEN not configured');
@@ -133,10 +177,19 @@ export const fetchMentions = action({
 // Read a specific tweet
 export const readTweet = action({
   args: {
+    sessionToken: v.string(),
     tweetId: v.string(),
   },
   returns: v.any(),
-  handler: async (_ctx, args) => {
+  handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `x_read_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     const bearerToken = process.env.X_BEARER_TOKEN;
     if (!bearerToken) {
       throw new Error('X_BEARER_TOKEN not configured');
@@ -160,29 +213,33 @@ export const readTweet = action({
 // Search recent tweets (for research feature)
 export const searchRecentTweets = action({
   args: {
+    sessionToken: v.string(),
+    query: v.string(),
+    maxResults: v.optional(v.number()),
+  },
+  returns: v.any(),
+  handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `x_search_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
+    return await searchRecentTweetsHelper(args.query, args.maxResults);
+  },
+});
+
+// Internal search helper for server-side research actions
+export const searchRecentTweetsInternal = internalAction({
+  args: {
     query: v.string(),
     maxResults: v.optional(v.number()),
   },
   returns: v.any(),
   handler: async (_ctx, args) => {
-    const bearerToken = process.env.X_BEARER_TOKEN;
-    if (!bearerToken) {
-      throw new Error('X_BEARER_TOKEN not configured');
-    }
-
-    const maxResults = Math.min(args.maxResults ?? 20, 100);
-    const url = `https://api.twitter.com/2/tweets/search/recent?query=${encodeURIComponent(args.query)}&max_results=${maxResults}&tweet.fields=author_id,created_at,public_metrics&expansions=author_id&user.fields=username,name,profile_image_url`;
-
-    const response: Response = await fetch(url, {
-      headers: { Authorization: `Bearer ${bearerToken}` },
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`X API search failed: ${errorText}`);
-    }
-
-    return await response.json();
+    return await searchRecentTweetsHelper(args.query, args.maxResults);
   },
 });
 

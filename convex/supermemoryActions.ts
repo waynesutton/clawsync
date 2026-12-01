@@ -1,12 +1,15 @@
 'use node';
 
 import { action, internalAction } from './_generated/server';
-import { v } from 'convex/values';
+import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
+import { requireSyncboardAction } from './lib/syncboardAction';
+import { rateLimiter } from './rateLimits';
 
 /**
  * Supermemory Node.js actions.
  * Requires SUPERMEMORY_API_KEY environment variable.
+ * All public actions require a valid SyncBoard session.
  */
 
 // Helper to create Supermemory client
@@ -24,6 +27,7 @@ async function getClient() {
 // Add a memory
 export const addMemory = action({
   args: {
+    sessionToken: v.string(),
     content: v.string(),
     containerTag: v.optional(v.string()),
   },
@@ -32,10 +36,16 @@ export const addMemory = action({
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `supermemory_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     try {
-      const config = await ctx.runQuery(
-        internal.supermemory.getConfigInternal
-      );
+      const config = await ctx.runQuery(internal.supermemory.getConfigInternal);
       const prefix = config?.containerPrefix ?? 'clawsync';
       const tag = args.containerTag ?? `${prefix}_global`;
 
@@ -58,16 +68,23 @@ export const addMemory = action({
 // Search memories
 export const searchMemories = action({
   args: {
+    sessionToken: v.string(),
     query: v.string(),
     containerTag: v.optional(v.string()),
     limit: v.optional(v.number()),
   },
   returns: v.any(),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `supermemory_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     try {
-      const config = await ctx.runQuery(
-        internal.supermemory.getConfigInternal
-      );
+      const config = await ctx.runQuery(internal.supermemory.getConfigInternal);
       const prefix = config?.containerPrefix ?? 'clawsync';
       const tag = args.containerTag ?? `${prefix}_global`;
 
@@ -75,7 +92,7 @@ export const searchMemories = action({
       const results = await client.search.execute({
         q: args.query,
         containerTags: [tag],
-        limit: args.limit ?? 10,
+        limit: Math.min(args.limit ?? 10, 50),
       });
 
       return { results: results.results, total: results.total };
@@ -92,15 +109,22 @@ export const searchMemories = action({
 // Get user profile from memory
 export const getUserProfile = action({
   args: {
+    sessionToken: v.string(),
     containerTag: v.optional(v.string()),
     query: v.optional(v.string()),
   },
   returns: v.any(),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `supermemory_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     try {
-      const config = await ctx.runQuery(
-        internal.supermemory.getConfigInternal
-      );
+      const config = await ctx.runQuery(internal.supermemory.getConfigInternal);
       const prefix = config?.containerPrefix ?? 'clawsync';
       const tag = args.containerTag ?? `${prefix}_global`;
 
@@ -133,9 +157,7 @@ export const storeConversation = internalAction({
   returns: v.null(),
   handler: async (ctx, args) => {
     try {
-      const config = await ctx.runQuery(
-        internal.supermemory.getConfigInternal
-      );
+      const config = await ctx.runQuery(internal.supermemory.getConfigInternal);
 
       if (!config?.enabled || !config?.autoStoreConversations) {
         return null;
@@ -166,9 +188,7 @@ export const getMemoryContext = internalAction({
   returns: v.string(),
   handler: async (ctx, args) => {
     try {
-      const config = await ctx.runQuery(
-        internal.supermemory.getConfigInternal
-      );
+      const config = await ctx.runQuery(internal.supermemory.getConfigInternal);
 
       if (!config?.enabled || !config?.autoInjectContext) {
         return '';

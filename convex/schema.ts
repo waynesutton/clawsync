@@ -188,6 +188,7 @@ export default defineSchema({
     userId: v.optional(v.string()),
     threadId: v.string(),
     deviceInfo: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
     lastActiveAt: v.number(),
     createdAt: v.number(),
   })

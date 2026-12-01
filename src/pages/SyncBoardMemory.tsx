@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useAction } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoard Memory Page (Supermemory)
@@ -10,6 +11,7 @@ import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
  * Requires SUPERMEMORY_API_KEY environment variable.
  */
 export function SyncBoardMemory() {
+  const { token, handleAuthError } = useSyncboardToken();
   const config = useQuery(api.supermemory.getConfig);
   const updateConfig = useMutation(api.supermemory.updateConfig);
   const addMemory = useAction(api.supermemoryActions.addMemory);
@@ -25,13 +27,14 @@ export function SyncBoardMemory() {
     if (!searchQuery) return;
     setSearching(true);
     try {
-      const result = await searchMemories({ query: searchQuery, limit: 10 });
-      const results = (result.results ?? []).map((r: any) => ({
+      const result = await searchMemories({ sessionToken: token, query: searchQuery, limit: 10 });
+      const results = (result.results ?? []).map((r: { content?: string | null; score?: number }) => ({
         content: r.content ?? '',
         score: r.score,
       }));
       setSearchResults(results);
-    } catch {
+    } catch (err) {
+      if (handleAuthError(err)) return;
       setSearchResults([]);
     } finally {
       setSearching(false);
@@ -42,9 +45,10 @@ export function SyncBoardMemory() {
     if (!newMemory) return;
     setAdding(true);
     try {
-      await addMemory({ content: newMemory });
+      await addMemory({ sessionToken: token, content: newMemory });
       setNewMemory('');
     } catch (err) {
+      if (handleAuthError(err)) return;
       console.error('Failed to add memory:', err);
     } finally {
       setAdding(false);

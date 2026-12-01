@@ -3,6 +3,7 @@ import { useQuery, useMutation, useAction } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
 import type { Id } from '../../convex/_generated/dataModel';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoard Research Page
@@ -10,6 +11,7 @@ import type { Id } from '../../convex/_generated/dataModel';
  * Create and manage research projects: competitive, topic, real-time (X), or API.
  */
 export function SyncBoardResearch() {
+  const { token, handleAuthError } = useSyncboardToken();
   const projects = useQuery(api.research.listProjects, {});
   const [showNew, setShowNew] = useState(false);
   const [title, setTitle] = useState('');
@@ -49,17 +51,23 @@ export function SyncBoardResearch() {
 
     const config = project.config ? JSON.parse(project.config) : {};
 
-    if (type === 'competitive') {
-      await runCompetitive({
-        projectId,
-        targets: config.targets ?? configInput.split('\n').filter(Boolean),
-      });
-    } else if (type === 'realtime') {
-      await runRealtime({
-        projectId,
-        query: config.query ?? title,
-        maxResults: 20,
-      });
+    try {
+      if (type === 'competitive') {
+        await runCompetitive({
+          sessionToken: token,
+          projectId,
+          targets: config.targets ?? configInput.split('\n').filter(Boolean),
+        });
+      } else if (type === 'realtime') {
+        await runRealtime({
+          sessionToken: token,
+          projectId,
+          query: config.query ?? title,
+          maxResults: 20,
+        });
+      }
+    } catch (err) {
+      handleAuthError(err);
     }
   };
 

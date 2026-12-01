@@ -60,6 +60,34 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: 60_000,
     capacity: 200,
   },
+  // SyncBoard login attempts
+  syncboardLogin: {
+    kind: 'token bucket',
+    rate: 5,
+    period: 5 * 60_000,
+    capacity: 5,
+  },
+  // SyncBoard initial password hash generation
+  syncboardSetup: {
+    kind: 'token bucket',
+    rate: 5,
+    period: 60 * 60_000,
+    capacity: 5,
+  },
+  // Media upload URL generation
+  uploads: {
+    kind: 'token bucket',
+    rate: 20,
+    period: 60_000,
+    capacity: 20,
+  },
+  // Admin paid external API actions (defense in depth against runaway loops)
+  adminPaidAction: {
+    kind: 'token bucket',
+    rate: 30,
+    period: 60_000,
+    capacity: 30,
+  },
 });
 
 // Get all rate limit configs

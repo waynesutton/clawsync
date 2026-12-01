@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { ReactNode, useState } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
+import { useSyncboardToken } from '../../hooks/useSyncboardToken';
 import {
   ChartBar,
   Brain,
@@ -60,18 +61,16 @@ export function SyncBoardLayout({ title, children }: SyncBoardLayoutProps) {
   const location = useLocation();
   const authEnabled = useQuery(api.syncboardAuth.isEnabled);
   const logout = useMutation(api.syncboardAuth.logout);
+  const { token, clearToken } = useSyncboardToken();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const handleLogout = async () => {
     setIsLoggingOut(true);
-    const token = localStorage.getItem('syncboard_token');
     if (token) {
       await logout({ token });
-      localStorage.removeItem('syncboard_token');
-      localStorage.removeItem('syncboard_token_expires');
     }
-    // Force reload to trigger auth check
-    window.location.href = '/syncboard';
+    clearToken();
+    setIsLoggingOut(false);
   };
 
   return (

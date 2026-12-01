@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 export function SyncBoardMcp() {
-  const servers = useQuery(api.mcpServers.list);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const servers = useQuery(api.mcpServers.list, hasToken ? { sessionToken: token } : 'skip');
   const createServer = useMutation(api.mcpServers.create);
   const approveServer = useMutation(api.mcpServers.approve);
   const updateServer = useMutation(api.mcpServers.update);
@@ -17,10 +19,14 @@ export function SyncBoardMcp() {
   const handleCreate = async () => {
     if (!name || !url) return;
 
-    await createServer({ name, url });
-    setName('');
-    setUrl('');
-    setShowForm(false);
+    try {
+      await createServer({ sessionToken: token, name, url });
+      setName('');
+      setUrl('');
+      setShowForm(false);
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   return (
@@ -106,23 +112,26 @@ export function SyncBoardMcp() {
                   {!server.approved && (
                     <button
                       className="btn btn-primary btn-sm"
-                      onClick={() => approveServer({ id: server._id })}
+                      onClick={() => approveServer({ sessionToken: token, id: server._id }).catch(handleAuthError)}
                     >
                       Approve
                     </button>
                   )}
                   <button
                     className="btn btn-secondary btn-sm"
-                    onClick={() => updateServer({
-                      id: server._id,
-                      enabled: !server.enabled,
-                    })}
+                    onClick={() =>
+                      updateServer({
+                        sessionToken: token,
+                        id: server._id,
+                        enabled: !server.enabled,
+                      }).catch(handleAuthError)
+                    }
                   >
                     {server.enabled ? 'Disable' : 'Enable'}
                   </button>
                   <button
                     className="btn btn-ghost btn-sm"
-                    onClick={() => removeServer({ id: server._id })}
+                    onClick={() => removeServer({ sessionToken: token, id: server._id }).catch(handleAuthError)}
                   >
                     Remove
                   </button>

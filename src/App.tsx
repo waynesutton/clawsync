@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { UpdateBanner } from '@convex-dev/self-static-hosting/react';
 import { api } from '../convex/_generated/api';
+import { useSyncboardToken } from './hooks/useSyncboardToken';
 import { LandingPage } from './pages/LandingPage';
 import { ChatPage } from './pages/ChatPage';
 import { SetupWizard } from './pages/SetupWizard';
@@ -81,44 +82,30 @@ function SetupGuard({ children }: { children: React.ReactNode }) {
  * See: convex/auth.config.ts for backend configuration
  */
 function SyncBoardAuthGuard({ children }: { children: React.ReactNode }) {
-  const [token, setToken] = useState<string | null>(null);
-  const [isChecking, setIsChecking] = useState(true);
+  const { token, hasToken, saveToken, clearToken } = useSyncboardToken();
 
-  // Check if auth is enabled
+  // Check if auth is configured (SYNCBOARD_PASSWORD_HASH is set)
   const authEnabled = useQuery(api.syncboardAuth.isEnabled);
 
-  // Verify existing token
+  // Verify existing token against server-side syncSessions
   const sessionValid = useQuery(
     api.syncboardAuth.verifySession,
-    token ? { token } : 'skip'
+    hasToken ? { token } : 'skip'
   );
 
-  // Load token from localStorage on mount
+  // Clear invalid or expired tokens returned by the server
   useEffect(() => {
-    const storedToken = localStorage.getItem('syncboard_token');
-    const expiresAt = localStorage.getItem('syncboard_token_expires');
-
-    // Check if token is expired locally
-    if (storedToken && expiresAt) {
-      if (Date.now() > parseInt(expiresAt, 10)) {
-        localStorage.removeItem('syncboard_token');
-        localStorage.removeItem('syncboard_token_expires');
-        setIsChecking(false);
-        return;
-      }
+    if (hasToken && sessionValid && !sessionValid.valid) {
+      clearToken();
     }
+  }, [hasToken, sessionValid, clearToken]);
 
-    setToken(storedToken);
-    setIsChecking(false);
-  }, []);
-
-  // Handle login
   const handleLogin = (newToken: string) => {
-    setToken(newToken);
+    saveToken(newToken);
   };
 
   // Still loading auth state
-  if (authEnabled === undefined || isChecking) {
+  if (authEnabled === undefined) {
     return (
       <div style={{
         display: 'flex',
@@ -132,19 +119,19 @@ function SyncBoardAuthGuard({ children }: { children: React.ReactNode }) {
     );
   }
 
-  // Auth is disabled - allow access
+  // Fail closed when SYNCBOARD_PASSWORD_HASH is unset
   if (!authEnabled) {
-    return <>{children}</>;
+    return <SyncBoardLogin onLogin={handleLogin} setupRequired />;
   }
 
   // No token or invalid token - show login
-  if (!token || (sessionValid && !sessionValid.valid)) {
-    // Clear invalid token
-    if (token && sessionValid && !sessionValid.valid) {
-      localStorage.removeItem('syncboard_token');
-      localStorage.removeItem('syncboard_token_expires');
-    }
-    return <SyncBoardLogin onLogin={handleLogin} />;
+  if (!hasToken || (sessionValid && !sessionValid.valid)) {
+    return (
+      <SyncBoardLogin
+        onLogin={handleLogin}
+        setupRequired={Boolean(sessionValid?.setupRequired)}
+      />
+    );
   }
 
   // Still verifying token

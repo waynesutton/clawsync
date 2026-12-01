@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useAction } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoard Stagehand Page
@@ -10,6 +11,7 @@ import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
  * BROWSERBASE_PROJECT_ID, and MODEL_API_KEY environment variables.
  */
 export function SyncBoardStagehand() {
+  const { token, handleAuthError } = useSyncboardToken();
   const [url, setUrl] = useState('');
   const [instruction, setInstruction] = useState('');
   const [jobType, setJobType] = useState<'extract' | 'act' | 'observe' | 'agent'>('extract');
@@ -32,16 +34,16 @@ export function SyncBoardStagehand() {
       let response: { result?: string; error?: string };
       switch (jobType) {
         case 'extract':
-          response = await extractAction({ url, instruction });
+          response = await extractAction({ sessionToken: token, url, instruction });
           break;
         case 'act':
-          response = await actAction({ url, instruction });
+          response = await actAction({ sessionToken: token, url, instruction });
           break;
         case 'observe':
-          response = await observeAction({ url, instruction });
+          response = await observeAction({ sessionToken: token, url, instruction });
           break;
         case 'agent':
-          response = await agentAction({ url, instruction, maxSteps: 10 });
+          response = await agentAction({ sessionToken: token, url, instruction, maxSteps: 10 });
           break;
       }
 
@@ -56,6 +58,7 @@ export function SyncBoardStagehand() {
         }
       }
     } catch (err) {
+      if (handleAuthError(err)) return;
       setError(err instanceof Error ? err.message : 'Action failed');
     } finally {
       setLoading(false);

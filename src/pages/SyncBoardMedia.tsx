@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoard Media Page
@@ -9,8 +10,9 @@ import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
  * Upload and manage files via Convex native storage (default) or R2 (optional).
  */
 export function SyncBoardMedia() {
-  const files = useQuery(api.media.list, {});
-  const stats = useQuery(api.media.getStats);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const files = useQuery(api.media.list, hasToken ? { sessionToken: token } : 'skip');
+  const stats = useQuery(api.media.getStats, hasToken ? { sessionToken: token } : 'skip');
   const generateUploadUrl = useMutation(api.media.generateUploadUrl);
   const saveFile = useMutation(api.media.saveFile);
   const deleteFile = useMutation(api.media.deleteFile);
@@ -24,7 +26,7 @@ export function SyncBoardMedia() {
     setUploading(true);
     try {
       // Convex native upload
-      const url = await generateUploadUrl();
+      const url = await generateUploadUrl({ sessionToken: token });
       const result = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': file.type },
@@ -33,12 +35,14 @@ export function SyncBoardMedia() {
       const { storageId } = await result.json();
 
       await saveFile({
+        sessionToken: token,
         storageId,
         filename: file.name,
         contentType: file.type,
         size: file.size,
       });
     } catch (err) {
+      if (handleAuthError(err)) return;
       console.error('Upload failed:', err);
     } finally {
       setUploading(false);
@@ -112,7 +116,7 @@ export function SyncBoardMedia() {
                   <button
                     className="btn btn-ghost btn-sm"
                     style={{ padding: 'var(--space-1) var(--space-3)', fontSize: 'var(--text-xs)' }}
-                    onClick={() => deleteFile({ id: file._id })}
+                    onClick={() => deleteFile({ sessionToken: token, id: file._id }).catch(handleAuthError)}
                   >
                     Delete
                   </button>

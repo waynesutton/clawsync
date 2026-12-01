@@ -12,6 +12,7 @@ import {
   FloppyDisk,
   Robot,
 } from '@phosphor-icons/react';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoardAgentDetail
@@ -26,13 +27,14 @@ export function SyncBoardAgentDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const agentId = id as Id<'agents'>;
+  const { token, hasToken } = useSyncboardToken();
 
   const agent = useQuery(api.agents.get, { agentId });
   const souls = useQuery(api.souls.list);
   const skillAssignments = useQuery(api.agentAssignments.listSkills, { agentId });
   const mcpAssignments = useQuery(api.agentAssignments.listMcpServers, { agentId });
   const allSkills = useQuery(api.skillRegistry.list);
-  const mcpServers = useQuery(api.mcpServers.list);
+  const mcpServers = useQuery(api.mcpServers.list, hasToken ? { sessionToken: token } : 'skip');
   const activityFeed = useQuery(api.activityLog.listByAgent, { agentId, limit: 50 });
 
   const updateAgent = useMutation(api.agents.update);

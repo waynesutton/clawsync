@@ -1,15 +1,18 @@
 'use node';
 
 import { action } from './_generated/server';
-import { v } from 'convex/values';
+import { ConvexError, v } from 'convex/values';
 import { internal, components } from './_generated/api';
 import { Id } from './_generated/dataModel';
 import { Stagehand } from '@browserbasehq/convex-stagehand';
 import { z } from 'zod';
+import { requireSyncboardAction } from './lib/syncboardAction';
+import { rateLimiter } from './rateLimits';
 
 /**
  * Stagehand browser automation actions (Node.js runtime).
  * Requires BROWSERBASE_API_KEY, BROWSERBASE_PROJECT_ID, MODEL_API_KEY.
+ * All public actions require a valid SyncBoard session.
  */
 
 function getClient(): Stagehand {
@@ -33,6 +36,7 @@ function getClient(): Stagehand {
 // Extract structured data from a URL
 export const extract = action({
   args: {
+    sessionToken: v.string(),
     url: v.string(),
     instruction: v.string(),
   },
@@ -42,8 +46,16 @@ export const extract = action({
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `stagehand_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     const start = Date.now();
-    const jobId: Id<"stagehandJobs"> = await ctx.runMutation(
+    const jobId: Id<'stagehandJobs'> = await ctx.runMutation(
       internal.stagehand.createJob,
       {
         jobType: 'extract' as const,
@@ -67,7 +79,7 @@ export const extract = action({
         durationMs: Date.now() - start,
       });
 
-      return { jobId: jobId as any, result };
+      return { jobId, result };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
@@ -75,7 +87,7 @@ export const extract = action({
         jobId,
         errorMessage,
       });
-      return { jobId: jobId as any, error: errorMessage };
+      return { jobId, error: errorMessage };
     }
   },
 });
@@ -83,6 +95,7 @@ export const extract = action({
 // Perform a browser action
 export const act = action({
   args: {
+    sessionToken: v.string(),
     url: v.string(),
     instruction: v.string(),
   },
@@ -92,8 +105,16 @@ export const act = action({
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `stagehand_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     const start = Date.now();
-    const jobId: Id<"stagehandJobs"> = await ctx.runMutation(
+    const jobId: Id<'stagehandJobs'> = await ctx.runMutation(
       internal.stagehand.createJob,
       {
         jobType: 'act' as const,
@@ -116,7 +137,7 @@ export const act = action({
         durationMs: Date.now() - start,
       });
 
-      return { jobId: jobId as any, result };
+      return { jobId, result };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
@@ -124,7 +145,7 @@ export const act = action({
         jobId,
         errorMessage,
       });
-      return { jobId: jobId as any, error: errorMessage };
+      return { jobId, error: errorMessage };
     }
   },
 });
@@ -132,6 +153,7 @@ export const act = action({
 // Observe available actions on a page
 export const observe = action({
   args: {
+    sessionToken: v.string(),
     url: v.string(),
     instruction: v.string(),
   },
@@ -141,8 +163,16 @@ export const observe = action({
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `stagehand_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     const start = Date.now();
-    const jobId: Id<"stagehandJobs"> = await ctx.runMutation(
+    const jobId: Id<'stagehandJobs'> = await ctx.runMutation(
       internal.stagehand.createJob,
       {
         jobType: 'observe' as const,
@@ -165,7 +195,7 @@ export const observe = action({
         durationMs: Date.now() - start,
       });
 
-      return { jobId: jobId as any, result };
+      return { jobId, result };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
@@ -173,7 +203,7 @@ export const observe = action({
         jobId,
         errorMessage,
       });
-      return { jobId: jobId as any, error: errorMessage };
+      return { jobId, error: errorMessage };
     }
   },
 });
@@ -181,6 +211,7 @@ export const observe = action({
 // Run an autonomous agent
 export const runAgent = action({
   args: {
+    sessionToken: v.string(),
     url: v.string(),
     instruction: v.string(),
     maxSteps: v.optional(v.number()),
@@ -191,8 +222,17 @@ export const runAgent = action({
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `stagehand_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     const start = Date.now();
-    const jobId: Id<"stagehandJobs"> = await ctx.runMutation(
+    const boundedMaxSteps = Math.min(Math.max(args.maxSteps ?? 10, 1), 25);
+    const jobId: Id<'stagehandJobs'> = await ctx.runMutation(
       internal.stagehand.createJob,
       {
         jobType: 'agent' as const,
@@ -206,7 +246,7 @@ export const runAgent = action({
       const data = await client.agent(ctx, {
         url: args.url,
         instruction: args.instruction,
-        options: { maxSteps: args.maxSteps ?? 10 },
+        options: { maxSteps: boundedMaxSteps },
       });
 
       const result = JSON.stringify(data);
@@ -216,7 +256,7 @@ export const runAgent = action({
         durationMs: Date.now() - start,
       });
 
-      return { jobId: jobId as any, result };
+      return { jobId, result };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
@@ -224,7 +264,7 @@ export const runAgent = action({
         jobId,
         errorMessage,
       });
-      return { jobId: jobId as any, error: errorMessage };
+      return { jobId, error: errorMessage };
     }
   },
 });
