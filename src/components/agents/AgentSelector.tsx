@@ -25,7 +25,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export function AgentSelector({ selectedAgentId, onSelect }: AgentSelectorProps) {
-  const agents = useQuery(api.agents.list);
+  const agents = useQuery(api.agents.listPublic);
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 

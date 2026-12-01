@@ -11,9 +11,9 @@ import { components } from './_generated/api';
 
 /**
  * List thread messages with streaming support.
- * Used by the frontend to reactively subscribe to messages
- * as the agent processes tool calls step by step.
+ * Used by the public chat frontend to subscribe to messages for its opaque threadId.
  */
+// sec-check: public — public chat subscription scoped to caller's opaque threadId
 export const list = query({
   args: {
     threadId: v.string(),

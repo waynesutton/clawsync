@@ -1,14 +1,15 @@
-import { query, mutation } from './_generated/server';
+import { query, mutation, internalMutation } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Model Providers
  *
  * Configuration for AI model providers. API keys are stored as env var
  * references (never the actual keys).
+ * All public functions require a valid SyncBoard session.
  */
 
-// Validator for provider documents
 const providerValidator = v.object({
   _id: v.id('modelProviders'),
   _creationTime: v.number(),
@@ -23,30 +24,38 @@ const providerValidator = v.object({
 
 // Get all providers
 export const list = query({
-  args: {},
+  args: { sessionToken: v.string() },
   returns: v.array(providerValidator),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     return await ctx.db.query('modelProviders').take(50);
   },
 });
 
 // Get provider by ID
 export const getById = query({
-  args: { providerId: v.string() },
+  args: {
+    sessionToken: v.string(),
+    providerId: v.string(),
+  },
   returns: v.union(providerValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db
-      .query('modelProviders')
-      .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
-      .first();
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (
+      (await ctx.db
+        .query('modelProviders')
+        .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
+        .first()) ?? null
+    );
   },
 });
 
-// Get enabled providers (uses index instead of .filter())
+// Get enabled providers
 export const getEnabled = query({
-  args: {},
+  args: { sessionToken: v.string() },
   returns: v.array(providerValidator),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     return await ctx.db
       .query('modelProviders')
       .withIndex('by_enabled', (q) => q.eq('enabled', true))
@@ -57,6 +66,7 @@ export const getEnabled = query({
 // Create or update a provider
 export const upsert = mutation({
   args: {
+    sessionToken: v.string(),
     providerId: v.string(),
     displayName: v.string(),
     baseUrl: v.string(),
@@ -66,6 +76,7 @@ export const upsert = mutation({
   },
   returns: v.id('modelProviders'),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const existing = await ctx.db
       .query('modelProviders')
       .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
@@ -97,9 +108,13 @@ export const upsert = mutation({
 
 // Toggle provider enabled status
 export const toggle = mutation({
-  args: { providerId: v.string() },
+  args: {
+    sessionToken: v.string(),
+    providerId: v.string(),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const provider = await ctx.db
       .query('modelProviders')
       .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
@@ -115,8 +130,8 @@ export const toggle = mutation({
   },
 });
 
-// Seed default providers (including xAI)
-export const seed = mutation({
+// Seed default providers (internal CLI only)
+export const seed = internalMutation({
   args: {},
   returns: v.object({ seeded: v.number() }),
   handler: async (ctx) => {
@@ -132,7 +147,7 @@ export const seed = mutation({
       {
         providerId: 'openai',
         displayName: 'OpenAI',
-        baseUrl: 'https://api.openai.com',
+        baseUrl: 'https://api.openai.com/v1',
         apiKeyEnvVar: 'OPENAI_API_KEY',
         enabled: false,
         rateLimitPerMinute: 100,

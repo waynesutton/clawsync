@@ -1,42 +1,74 @@
 import { query, mutation, internalMutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * X/Twitter Integration
  *
- * Enables the agent to interact with X (Twitter) via API v2.
- * Features:
- * - Read tweets and mentions
- * - Reply to tweets
- * - Post new tweets
- * - Display agent tweets on landing page
- *
- * Required Environment Variables:
- * - X_BEARER_TOKEN: For read operations (OAuth 2.0 App-Only)
- * - X_API_KEY: OAuth 1.0a Consumer Key
- * - X_API_SECRET: OAuth 1.0a Consumer Secret
- * - X_ACCESS_TOKEN: OAuth 1.0a Access Token
- * - X_ACCESS_TOKEN_SECRET: OAuth 1.0a Access Token Secret
- *
- * See: https://developer.x.com/en/docs/x-api
+ * Manages X/Twitter configuration and cached tweets.
+ * Public landing tweets are served via getLandingTweets only when showOnLanding is enabled.
+ * All admin functions require a valid SyncBoard session.
  */
 
-// ============================================
-// Configuration
-// ============================================
+const xConfigValidator = v.object({
+  _id: v.id('xConfig'),
+  _creationTime: v.number(),
+  enabled: v.boolean(),
+  username: v.optional(v.string()),
+  showOnLanding: v.boolean(),
+  autoReply: v.boolean(),
+  postFromAgent: v.boolean(),
+  rateLimitPerHour: v.number(),
+  lastMentionId: v.optional(v.string()),
+  updatedAt: v.number(),
+});
 
-// Get X configuration
+const xTweetValidator = v.object({
+  _id: v.id('xTweets'),
+  _creationTime: v.number(),
+  tweetId: v.string(),
+  text: v.string(),
+  authorUsername: v.string(),
+  authorDisplayName: v.optional(v.string()),
+  authorProfileImageUrl: v.optional(v.string()),
+  isAgentTweet: v.boolean(),
+  isReply: v.boolean(),
+  replyToTweetId: v.optional(v.string()),
+  likeCount: v.optional(v.number()),
+  retweetCount: v.optional(v.number()),
+  replyCount: v.optional(v.number()),
+  showOnLanding: v.boolean(),
+  postedAt: v.number(),
+  fetchedAt: v.number(),
+});
+
+const publicLandingTweetValidator = v.object({
+  _id: v.id('xTweets'),
+  tweetId: v.string(),
+  text: v.string(),
+  authorUsername: v.string(),
+  authorDisplayName: v.optional(v.string()),
+  authorProfileImageUrl: v.optional(v.string()),
+  likeCount: v.optional(v.number()),
+  retweetCount: v.optional(v.number()),
+  replyCount: v.optional(v.number()),
+  postedAt: v.number(),
+});
+
+// Get X configuration (SyncBoard admin only)
 export const getConfig = query({
-  args: {},
-  returns: v.any(),
-  handler: async (ctx) => {
-    return await ctx.db.query('xConfig').first() ?? null;
+  args: { sessionToken: v.string() },
+  returns: v.union(xConfigValidator, v.null()),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (await ctx.db.query('xConfig').first()) ?? null;
   },
 });
 
-// Update X configuration
+// Update X configuration (SyncBoard admin only)
 export const updateConfig = mutation({
   args: {
+    sessionToken: v.string(),
     enabled: v.boolean(),
     username: v.optional(v.string()),
     showOnLanding: v.boolean(),
@@ -46,72 +78,87 @@ export const updateConfig = mutation({
   },
   returns: v.id('xConfig'),
   handler: async (ctx, args) => {
+    const { sessionToken, ...fields } = args;
+    await requireSyncboardSession(ctx, sessionToken);
     const existing = await ctx.db.query('xConfig').first();
 
     if (existing) {
       await ctx.db.patch(existing._id, {
-        ...args,
+        ...fields,
         updatedAt: Date.now(),
       });
       return existing._id;
-    } else {
-      return await ctx.db.insert('xConfig', {
-        ...args,
-        updatedAt: Date.now(),
-      });
     }
+
+    return await ctx.db.insert('xConfig', {
+      ...fields,
+      updatedAt: Date.now(),
+    });
   },
 });
 
-// ============================================
-// Tweet Queries
-// ============================================
-
-// Get tweets for landing page
+// sec-check: public — intentionally public landing-page tweets (only returned when config.showOnLanding is enabled)
 export const getLandingTweets = query({
   args: {
     limit: v.optional(v.number()),
   },
-  returns: v.array(v.any()),
+  returns: v.array(publicLandingTweetValidator),
   handler: async (ctx, args) => {
     const config = await ctx.db.query('xConfig').first();
-
-    // Only return tweets if showOnLanding is enabled
     if (!config?.showOnLanding) {
       return [];
     }
 
-    return await ctx.db
+    const take = Math.min(Math.max(args.limit ?? 5, 1), 20);
+    const tweets = await ctx.db
       .query('xTweets')
       .withIndex('by_showOnLanding', (q) => q.eq('showOnLanding', true))
       .order('desc')
-      .take(args.limit ?? 5);
+      .take(take);
+
+    return tweets.map((t) => ({
+      _id: t._id,
+      tweetId: t.tweetId,
+      text: t.text,
+      authorUsername: t.authorUsername,
+      authorDisplayName: t.authorDisplayName,
+      authorProfileImageUrl: t.authorProfileImageUrl,
+      likeCount: t.likeCount,
+      retweetCount: t.retweetCount,
+      replyCount: t.replyCount,
+      postedAt: t.postedAt,
+    }));
   },
 });
 
-// Get all cached tweets (for SyncBoard)
+// Get all cached tweets (SyncBoard admin only)
 export const listTweets = query({
   args: {
+    sessionToken: v.string(),
     limit: v.optional(v.number()),
   },
-  returns: v.array(v.any()),
+  returns: v.array(xTweetValidator),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const take = Math.min(Math.max(args.limit ?? 50, 1), 100);
     return await ctx.db
       .query('xTweets')
       .withIndex('by_postedAt')
       .order('desc')
-      .take(args.limit ?? 50);
+      .take(take);
   },
 });
 
-// Toggle tweet visibility on landing page
+// Toggle tweet visibility on landing page (SyncBoard admin only)
 export const toggleTweetLandingVisibility = mutation({
   args: {
+    sessionToken: v.string(),
     tweetId: v.string(),
     showOnLanding: v.boolean(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const tweet = await ctx.db
       .query('xTweets')
       .withIndex('by_tweetId', (q) => q.eq('tweetId', args.tweetId))
@@ -124,16 +171,12 @@ export const toggleTweetLandingVisibility = mutation({
   },
 });
 
-// ============================================
-// Internal Functions
-// ============================================
-
 // Internal query for actions to read X config
 export const getConfigInternal = internalQuery({
   args: {},
-  returns: v.any(),
+  returns: v.union(xConfigValidator, v.null()),
   handler: async (ctx) => {
-    return await ctx.db.query('xConfig').first() ?? null;
+    return (await ctx.db.query('xConfig').first()) ?? null;
   },
 });
 
@@ -155,14 +198,12 @@ export const cacheTweet = internalMutation({
   },
   returns: v.id('xTweets'),
   handler: async (ctx, args) => {
-    // Check if tweet already exists
     const existing = await ctx.db
       .query('xTweets')
       .withIndex('by_tweetId', (q) => q.eq('tweetId', args.tweetId))
       .first();
 
     if (existing) {
-      // Update existing tweet
       await ctx.db.patch(existing._id, {
         ...args,
         fetchedAt: Date.now(),
@@ -170,7 +211,6 @@ export const cacheTweet = internalMutation({
       return existing._id;
     }
 
-    // Insert new tweet
     return await ctx.db.insert('xTweets', {
       ...args,
       postedAt: args.postedAt ?? Date.now(),
@@ -197,8 +237,3 @@ export const logTweetActivity = internalMutation({
     return null;
   },
 });
-
-/**
- * NOTE: X/Twitter actions (postTweet, fetchMentions, readTweet) are in
- * xTwitterActions.ts which runs in Node.js runtime for process.env access.
- */

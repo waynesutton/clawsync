@@ -1,60 +1,101 @@
 import { query, mutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Skill Registry
  *
- * Manages all three types of skills:
- * - template: No-code skills using built-in templates
- * - webhook: No-code skills that call external APIs
- * - code: TypeScript skills defined in the codebase
+ * Manages all three types of skills: template, webhook, and code.
+ * All public functions require a valid SyncBoard session.
  */
 
-// Get all skills
+const skillDocValidator = v.object({
+  _id: v.id('skillRegistry'),
+  _creationTime: v.number(),
+  name: v.string(),
+  description: v.string(),
+  skillType: v.union(
+    v.literal('template'),
+    v.literal('webhook'),
+    v.literal('code')
+  ),
+  templateId: v.optional(v.string()),
+  config: v.optional(v.string()),
+  status: v.union(
+    v.literal('active'),
+    v.literal('inactive'),
+    v.literal('pending')
+  ),
+  permissions: v.array(v.string()),
+  rateLimitPerMinute: v.number(),
+  timeoutMs: v.optional(v.number()),
+  supportsImages: v.optional(v.boolean()),
+  supportsStreaming: v.optional(v.boolean()),
+  uiMeta: v.optional(v.string()),
+  approved: v.boolean(),
+  approvedAt: v.optional(v.number()),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+});
+
+// Get all skills (SyncBoard admin only)
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
-    return await ctx.db
-      .query('skillRegistry')
-      .order('desc')
-      .take(100);
+  args: { sessionToken: v.string() },
+  returns: v.array(skillDocValidator),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return await ctx.db.query('skillRegistry').order('desc').take(100);
   },
 });
 
-// Get active and approved skills (for tool loading)
+// Get active and approved skills (internal, for tool loading)
 export const getActiveApproved = internalQuery({
   args: {},
+  returns: v.array(skillDocValidator),
   handler: async (ctx) => {
-    return await ctx.db
+    const active = await ctx.db
       .query('skillRegistry')
       .withIndex('by_status', (q) => q.eq('status', 'active'))
-      .filter((q) => q.eq(q.field('approved'), true))
       .take(100);
+    return active.filter((s) => s.approved);
   },
 });
 
-// Get skill by name
+// Get skill by name (SyncBoard admin only)
 export const getByName = query({
-  args: { name: v.string() },
+  args: {
+    sessionToken: v.string(),
+    name: v.string(),
+  },
+  returns: v.union(skillDocValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db
-      .query('skillRegistry')
-      .withIndex('by_name', (q) => q.eq('name', args.name))
-      .first();
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (
+      (await ctx.db
+        .query('skillRegistry')
+        .withIndex('by_name', (q) => q.eq('name', args.name))
+        .first()) ?? null
+    );
   },
 });
 
-// Get skill by ID
+// Get skill by ID (SyncBoard admin only)
 export const get = query({
-  args: { id: v.id('skillRegistry') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('skillRegistry'),
+  },
+  returns: v.union(skillDocValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db.get(args.id);
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (await ctx.db.get(args.id)) ?? null;
   },
 });
 
-// Create a new skill
+// Create a new skill (SyncBoard admin only)
 export const create = mutation({
   args: {
+    sessionToken: v.string(),
     name: v.string(),
     description: v.string(),
     skillType: v.union(
@@ -71,8 +112,9 @@ export const create = mutation({
     supportsStreaming: v.optional(v.boolean()),
     uiMeta: v.optional(v.string()),
   },
+  returns: v.id('skillRegistry'),
   handler: async (ctx, args) => {
-    // Check for duplicate name
+    await requireSyncboardSession(ctx, args.sessionToken);
     const existing = await ctx.db
       .query('skillRegistry')
       .withIndex('by_name', (q) => q.eq('name', args.name))
@@ -89,32 +131,35 @@ export const create = mutation({
       skillType: args.skillType,
       templateId: args.templateId,
       config: args.config,
-      status: 'pending', // Always start as pending
+      status: 'pending',
       permissions: args.permissions ?? [],
       rateLimitPerMinute: args.rateLimitPerMinute ?? 30,
       timeoutMs: args.timeoutMs ?? 30000,
       supportsImages: args.supportsImages ?? false,
       supportsStreaming: args.supportsStreaming ?? false,
       uiMeta: args.uiMeta,
-      approved: false, // Always start unapproved
+      approved: false,
       createdAt: now,
       updatedAt: now,
     });
   },
 });
 
-// Update a skill
+// Update a skill (SyncBoard admin only)
 export const update = mutation({
   args: {
+    sessionToken: v.string(),
     id: v.id('skillRegistry'),
     name: v.optional(v.string()),
     description: v.optional(v.string()),
     config: v.optional(v.string()),
-    status: v.optional(v.union(
-      v.literal('active'),
-      v.literal('inactive'),
-      v.literal('pending')
-    )),
+    status: v.optional(
+      v.union(
+        v.literal('active'),
+        v.literal('inactive'),
+        v.literal('pending')
+      )
+    ),
     permissions: v.optional(v.array(v.string())),
     rateLimitPerMinute: v.optional(v.number()),
     timeoutMs: v.optional(v.number()),
@@ -122,53 +167,70 @@ export const update = mutation({
     supportsStreaming: v.optional(v.boolean()),
     uiMeta: v.optional(v.string()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
-    const { id, ...updates } = args;
+    const { sessionToken, id, ...updates } = args;
+    await requireSyncboardSession(ctx, sessionToken);
     await ctx.db.patch(id, {
       ...updates,
       updatedAt: Date.now(),
     });
+    return null;
   },
 });
 
-// Approve a skill (owner only)
+// Approve a skill (SyncBoard admin only)
 export const approve = mutation({
-  args: { id: v.id('skillRegistry') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('skillRegistry'),
+  },
+  returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     await ctx.db.patch(args.id, {
       approved: true,
       approvedAt: Date.now(),
       updatedAt: Date.now(),
     });
+    return null;
   },
 });
 
-// Reject/unapprove a skill
+// Reject/unapprove a skill (SyncBoard admin only)
 export const reject = mutation({
-  args: { id: v.id('skillRegistry') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('skillRegistry'),
+  },
+  returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     await ctx.db.patch(args.id, {
       approved: false,
       status: 'inactive',
       updatedAt: Date.now(),
     });
+    return null;
   },
 });
 
-// Delete a skill
+// Delete a skill (SyncBoard admin only)
 export const remove = mutation({
-  args: { id: v.id('skillRegistry') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('skillRegistry'),
+  },
+  returns: v.null(),
   handler: async (ctx, args) => {
-    // Also delete associated secrets
+    await requireSyncboardSession(ctx, args.sessionToken);
     const secrets = await ctx.db
       .query('skillSecrets')
       .withIndex('by_skill', (q) => q.eq('skillId', args.id))
       .collect();
 
-    for (const secret of secrets) {
-      await ctx.db.delete(secret._id);
-    }
-
+    await Promise.all(secrets.map((secret) => ctx.db.delete(secret._id)));
     await ctx.db.delete(args.id);
+    return null;
   },
 });

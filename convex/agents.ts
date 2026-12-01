@@ -1,5 +1,6 @@
 import { query, mutation, internalQuery, internalMutation } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Multi-Agent CRUD
@@ -8,149 +9,111 @@ import { v } from 'convex/values';
  * model, soul, skills, MCP servers, and status/mode controls.
  */
 
-// List all agents ordered by display order
-export const list = query({
+const agentValidator = v.object({
+  _id: v.id('agents'),
+  _creationTime: v.number(),
+  name: v.string(),
+  description: v.optional(v.string()),
+  soulId: v.optional(v.id('souls')),
+  soulDocument: v.optional(v.string()),
+  systemPrompt: v.optional(v.string()),
+  model: v.string(),
+  modelProvider: v.string(),
+  fallbackModel: v.optional(v.string()),
+  fallbackProvider: v.optional(v.string()),
+  status: v.string(),
+  mode: v.string(),
+  avatar: v.optional(v.string()),
+  isDefault: v.boolean(),
+  order: v.number(),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+});
+
+const publicAgentValidator = v.object({
+  _id: v.id('agents'),
+  name: v.string(),
+  description: v.optional(v.string()),
+  modelProvider: v.string(),
+  status: v.string(),
+  mode: v.string(),
+  avatar: v.optional(v.string()),
+  isDefault: v.boolean(),
+  order: v.number(),
+});
+
+// sec-check: public — trimmed public agent list for chat AgentSelector (omits soulDocument and systemPrompt)
+export const listPublic = query({
   args: {},
-  returns: v.array(
-    v.object({
-      _id: v.id('agents'),
-      _creationTime: v.number(),
-      name: v.string(),
-      description: v.optional(v.string()),
-      soulId: v.optional(v.id('souls')),
-      soulDocument: v.optional(v.string()),
-      systemPrompt: v.optional(v.string()),
-      model: v.string(),
-      modelProvider: v.string(),
-      fallbackModel: v.optional(v.string()),
-      fallbackProvider: v.optional(v.string()),
-      status: v.string(),
-      mode: v.string(),
-      avatar: v.optional(v.string()),
-      isDefault: v.boolean(),
-      order: v.number(),
-      createdAt: v.number(),
-      updatedAt: v.number(),
-    })
-  ),
+  returns: v.array(publicAgentValidator),
   handler: async (ctx) => {
-    const agents = await ctx.db
-      .query('agents')
-      .withIndex('by_order')
-      .collect();
-    return agents as any;
+    const agents = await ctx.db.query('agents').withIndex('by_order').take(50);
+    return agents.map((a) => ({
+      _id: a._id,
+      name: a.name,
+      description: a.description,
+      modelProvider: a.modelProvider,
+      status: a.status,
+      mode: a.mode,
+      avatar: a.avatar,
+      isDefault: a.isDefault,
+      order: a.order,
+    }));
   },
 });
 
-// Get a single agent by ID
-export const get = query({
-  args: { agentId: v.id('agents') },
-  returns: v.union(
-    v.object({
-      _id: v.id('agents'),
-      _creationTime: v.number(),
-      name: v.string(),
-      description: v.optional(v.string()),
-      soulId: v.optional(v.id('souls')),
-      soulDocument: v.optional(v.string()),
-      systemPrompt: v.optional(v.string()),
-      model: v.string(),
-      modelProvider: v.string(),
-      fallbackModel: v.optional(v.string()),
-      fallbackProvider: v.optional(v.string()),
-      status: v.string(),
-      mode: v.string(),
-      avatar: v.optional(v.string()),
-      isDefault: v.boolean(),
-      order: v.number(),
-      createdAt: v.number(),
-      updatedAt: v.number(),
-    }),
-    v.null()
-  ),
+// List all agents ordered by display order (SyncBoard admin only)
+export const list = query({
+  args: { sessionToken: v.string() },
+  returns: v.array(agentValidator),
   handler: async (ctx, args) => {
-    const agent = await ctx.db.get(args.agentId);
-    return agent as any;
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return await ctx.db.query('agents').withIndex('by_order').take(100);
+  },
+});
+
+// Get a single agent by ID (SyncBoard admin only)
+export const get = query({
+  args: {
+    sessionToken: v.string(),
+    agentId: v.id('agents'),
+  },
+  returns: v.union(agentValidator, v.null()),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (await ctx.db.get(args.agentId)) ?? null;
   },
 });
 
 // Internal: get agent for backend use (actions)
 export const getInternal = internalQuery({
   args: { agentId: v.id('agents') },
-  returns: v.union(
-    v.object({
-      _id: v.id('agents'),
-      _creationTime: v.number(),
-      name: v.string(),
-      description: v.optional(v.string()),
-      soulId: v.optional(v.id('souls')),
-      soulDocument: v.optional(v.string()),
-      systemPrompt: v.optional(v.string()),
-      model: v.string(),
-      modelProvider: v.string(),
-      fallbackModel: v.optional(v.string()),
-      fallbackProvider: v.optional(v.string()),
-      status: v.string(),
-      mode: v.string(),
-      avatar: v.optional(v.string()),
-      isDefault: v.boolean(),
-      order: v.number(),
-      createdAt: v.number(),
-      updatedAt: v.number(),
-    }),
-    v.null()
-  ),
+  returns: v.union(agentValidator, v.null()),
   handler: async (ctx, args) => {
-    return (await ctx.db.get(args.agentId)) as any;
+    return (await ctx.db.get(args.agentId)) ?? null;
   },
 });
 
 // Internal: get the default agent (first with isDefault=true, or first by order)
 export const getDefault = internalQuery({
   args: {},
-  returns: v.union(
-    v.object({
-      _id: v.id('agents'),
-      _creationTime: v.number(),
-      name: v.string(),
-      description: v.optional(v.string()),
-      soulId: v.optional(v.id('souls')),
-      soulDocument: v.optional(v.string()),
-      systemPrompt: v.optional(v.string()),
-      model: v.string(),
-      modelProvider: v.string(),
-      fallbackModel: v.optional(v.string()),
-      fallbackProvider: v.optional(v.string()),
-      status: v.string(),
-      mode: v.string(),
-      avatar: v.optional(v.string()),
-      isDefault: v.boolean(),
-      order: v.number(),
-      createdAt: v.number(),
-      updatedAt: v.number(),
-    }),
-    v.null()
-  ),
+  returns: v.union(agentValidator, v.null()),
   handler: async (ctx) => {
-    // Try default first
     const defaultAgent = await ctx.db
       .query('agents')
       .withIndex('by_default', (q) => q.eq('isDefault', true))
       .first();
-    if (defaultAgent) return defaultAgent as any;
+    if (defaultAgent) return defaultAgent;
 
-    // Fall back to first agent by order
-    const first = await ctx.db
-      .query('agents')
-      .withIndex('by_order')
-      .first();
-    return (first as any) ?? null;
+    const first = await ctx.db.query('agents').withIndex('by_order').first();
+    return first ?? null;
   },
 });
 
-// Create a new agent
+// Create a new agent (SyncBoard admin only)
 export const create = mutation({
   args: {
+    sessionToken: v.string(),
     name: v.string(),
     description: v.optional(v.string()),
     soulId: v.optional(v.id('souls')),
@@ -165,16 +128,13 @@ export const create = mutation({
   },
   returns: v.id('agents'),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const now = Date.now();
 
-    // Determine order (next in sequence)
-    const existing = await ctx.db.query('agents').withIndex('by_order').collect();
-    const maxOrder = existing.length > 0
-      ? Math.max(...existing.map((a) => a.order))
-      : -1;
+    const existing = await ctx.db.query('agents').withIndex('by_order').take(100);
+    const maxOrder = existing.length > 0 ? Math.max(...existing.map((a) => a.order)) : -1;
 
-    // If marking as default, clear other defaults
-    const isDefault = args.isDefault ?? (existing.length === 0);
+    const isDefault = args.isDefault ?? existing.length === 0;
     if (isDefault) {
       const currentDefaults = await ctx.db
         .query('agents')
@@ -206,9 +166,10 @@ export const create = mutation({
   },
 });
 
-// Update an agent's configuration
+// Update an agent's configuration (SyncBoard admin only)
 export const update = mutation({
   args: {
+    sessionToken: v.string(),
     agentId: v.id('agents'),
     name: v.optional(v.string()),
     description: v.optional(v.string()),
@@ -224,9 +185,9 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { agentId, ...fields } = args;
+    const { sessionToken, agentId, ...fields } = args;
+    await requireSyncboardSession(ctx, sessionToken);
 
-    // If setting as default, clear others
     if (fields.isDefault === true) {
       const currentDefaults = await ctx.db
         .query('agents')
@@ -239,7 +200,6 @@ export const update = mutation({
       );
     }
 
-    // Build patch object with only defined fields
     const patch: Record<string, unknown> = { updatedAt: Date.now() };
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined) {
@@ -252,9 +212,10 @@ export const update = mutation({
   },
 });
 
-// Update agent status (running/paused/idle/error)
+// Update agent status (SyncBoard admin only)
 export const updateStatus = mutation({
   args: {
+    sessionToken: v.string(),
     agentId: v.id('agents'),
     status: v.union(
       v.literal('running'),
@@ -265,6 +226,7 @@ export const updateStatus = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     await ctx.db.patch(args.agentId, {
       status: args.status,
       updatedAt: Date.now(),
@@ -273,9 +235,10 @@ export const updateStatus = mutation({
   },
 });
 
-// Update agent mode (auto/paused/single_task/think_to_continue)
+// Update agent mode (SyncBoard admin only)
 export const updateMode = mutation({
   args: {
+    sessionToken: v.string(),
     agentId: v.id('agents'),
     mode: v.union(
       v.literal('auto'),
@@ -286,7 +249,7 @@ export const updateMode = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    // Paused mode also sets status to paused
+    await requireSyncboardSession(ctx, args.sessionToken);
     const statusPatch = args.mode === 'paused' ? { status: 'paused' as const } : {};
     await ctx.db.patch(args.agentId, {
       mode: args.mode,
@@ -297,38 +260,42 @@ export const updateMode = mutation({
   },
 });
 
-// Delete an agent and its assignments
+// Delete an agent and its assignments (SyncBoard admin only)
 export const remove = mutation({
-  args: { agentId: v.id('agents') },
+  args: {
+    sessionToken: v.string(),
+    agentId: v.id('agents'),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
-    // Delete skill assignments
+    await requireSyncboardSession(ctx, args.sessionToken);
+
     const skillAssignments = await ctx.db
       .query('agentSkillAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
       .collect();
     await Promise.all(skillAssignments.map((a) => ctx.db.delete(a._id)));
 
-    // Delete MCP assignments
     const mcpAssignments = await ctx.db
       .query('agentMcpAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
       .collect();
     await Promise.all(mcpAssignments.map((a) => ctx.db.delete(a._id)));
 
-    // Delete the agent
     await ctx.db.delete(args.agentId);
     return null;
   },
 });
 
-// Reorder agents (update display order)
+// Reorder agents (SyncBoard admin only)
 export const reorder = mutation({
   args: {
+    sessionToken: v.string(),
     agentIds: v.array(v.id('agents')),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     await Promise.all(
       args.agentIds.map((id, index) =>
         ctx.db.patch(id, { order: index, updatedAt: Date.now() })
@@ -338,12 +305,12 @@ export const reorder = mutation({
   },
 });
 
-// Internal: list all agents (for HTTP API)
+// Internal: list all agents (for HTTP API and toolLoader)
 export const listAll = internalQuery({
   args: {},
-  returns: v.array(v.any()),
+  returns: v.array(agentValidator),
   handler: async (ctx) => {
-    return await ctx.db.query('agents').withIndex('by_order').collect();
+    return await ctx.db.query('agents').withIndex('by_order').take(100);
   },
 });
 
@@ -352,17 +319,14 @@ export const migrateFromConfig = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    // Check if agents table already has entries
     const existing = await ctx.db.query('agents').first();
     if (existing) return null;
 
-    // Load legacy agentConfig
     const config = await ctx.db.query('agentConfig').first();
     if (!config) return null;
 
     const now = Date.now();
 
-    // Create soul from config
     const soulId = await ctx.db.insert('souls', {
       name: 'Default Soul',
       document: config.soulDocument,
@@ -371,7 +335,6 @@ export const migrateFromConfig = internalMutation({
       updatedAt: now,
     });
 
-    // Create default agent from config
     const agentId = await ctx.db.insert('agents', {
       name: config.name,
       soulId,
@@ -387,7 +350,6 @@ export const migrateFromConfig = internalMutation({
       updatedAt: now,
     });
 
-    // Assign all active+approved skills
     const skills = await ctx.db
       .query('skillRegistry')
       .withIndex('by_status', (q) => q.eq('status', 'active'))
@@ -404,7 +366,6 @@ export const migrateFromConfig = internalMutation({
         )
     );
 
-    // Assign all enabled+approved MCP servers
     const mcpServers = await ctx.db.query('mcpServers').collect();
     await Promise.all(
       mcpServers

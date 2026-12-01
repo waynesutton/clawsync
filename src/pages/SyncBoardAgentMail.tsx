@@ -9,11 +9,16 @@ import {
   Star,
   PaperPlaneTilt,
 } from '@phosphor-icons/react';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 export function SyncBoardAgentMail() {
-  const config = useQuery(api.agentMail.getConfig);
-  const inboxes = useQuery(api.agentMail.listInboxes);
-  const messages = useQuery(api.agentMail.listMessages, { limit: 20 });
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const config = useQuery(api.agentMail.getConfig, hasToken ? { sessionToken: token } : 'skip');
+  const inboxes = useQuery(api.agentMail.listInboxes, hasToken ? { sessionToken: token } : 'skip');
+  const messages = useQuery(
+    api.agentMail.listMessages,
+    hasToken ? { sessionToken: token, limit: 20 } : 'skip'
+  );
 
   const updateConfig = useMutation(api.agentMail.updateConfig);
   const toggleEnabled = useMutation(api.agentMail.toggleEnabled);
@@ -40,6 +45,7 @@ export function SyncBoardAgentMail() {
 
     try {
       await createInbox({
+        sessionToken: token,
         username: newInboxUsername.trim(),
         displayName: newInboxName.trim() || undefined,
       });
@@ -47,6 +53,7 @@ export function SyncBoardAgentMail() {
       setNewInboxName('');
       setIsCreating(false);
     } catch (err) {
+      if (handleAuthError(err)) return;
       setError(err instanceof Error ? err.message : 'Failed to create inbox');
     } finally {
       setIsLoading(false);
@@ -59,10 +66,14 @@ export function SyncBoardAgentMail() {
 
     setIsLoading(true);
     try {
-      await deleteInboxApi({ inboxId });
-    } catch {
+      await deleteInboxApi({ sessionToken: token, inboxId });
+    } catch (err) {
+      if (handleAuthError(err)) return;
       // If API delete fails, still remove from local DB
-      await removeInbox({ id: id as unknown as Parameters<typeof removeInbox>[0]['id'] });
+      await removeInbox({
+        sessionToken: token,
+        id: id as unknown as Parameters<typeof removeInbox>[0]['id'],
+      }).catch(handleAuthError);
     } finally {
       setIsLoading(false);
     }
@@ -75,13 +86,18 @@ export function SyncBoardAgentMail() {
     forwardToAgent: boolean;
     rateLimitPerHour: number;
   }>) => {
-    await updateConfig({
-      enabled: updates.enabled ?? config?.enabled ?? false,
-      autoReply: updates.autoReply ?? config?.autoReply ?? false,
-      forwardToAgent: updates.forwardToAgent ?? config?.forwardToAgent ?? true,
-      rateLimitPerHour: updates.rateLimitPerHour ?? config?.rateLimitPerHour ?? 100,
-      defaultInboxId: config?.defaultInboxId,
-    });
+    try {
+      await updateConfig({
+        sessionToken: token,
+        enabled: updates.enabled ?? config?.enabled ?? false,
+        autoReply: updates.autoReply ?? config?.autoReply ?? false,
+        forwardToAgent: updates.forwardToAgent ?? config?.forwardToAgent ?? true,
+        rateLimitPerHour: updates.rateLimitPerHour ?? config?.rateLimitPerHour ?? 100,
+        defaultInboxId: config?.defaultInboxId,
+      });
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   return (
@@ -93,7 +109,7 @@ export function SyncBoardAgentMail() {
             <h3>AgentMail Integration</h3>
             <button
               className={`toggle-btn ${config?.enabled ? 'active' : ''}`}
-              onClick={() => toggleEnabled()}
+              onClick={() => toggleEnabled({ sessionToken: token }).catch(handleAuthError)}
             >
               {config?.enabled ? 'Enabled' : 'Disabled'}
             </button>
@@ -238,7 +254,7 @@ export function SyncBoardAgentMail() {
                       {!inbox.isDefault && (
                         <button
                           className="btn btn-ghost btn-sm"
-                          onClick={() => setDefaultInbox({ id: inbox._id })}
+                          onClick={() => setDefaultInbox({ sessionToken: token, id: inbox._id }).catch(handleAuthError)}
                           title="Set as default"
                         >
                           <Star size={16} />

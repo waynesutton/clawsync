@@ -2,10 +2,15 @@ import { useState, useEffect } from 'react';
 import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 export function SyncBoardX() {
-  const config = useQuery(api.xTwitter.getConfig);
-  const tweets = useQuery(api.xTwitter.listTweets, { limit: 20 });
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const config = useQuery(api.xTwitter.getConfig, hasToken ? { sessionToken: token } : 'skip');
+  const tweets = useQuery(
+    api.xTwitter.listTweets,
+    hasToken ? { sessionToken: token, limit: 20 } : 'skip'
+  );
   const updateConfig = useMutation(api.xTwitter.updateConfig);
   const toggleVisibility = useMutation(api.xTwitter.toggleTweetLandingVisibility);
 
@@ -35,11 +40,13 @@ export function SyncBoardX() {
   }, [config]);
 
   const handleSave = async () => {
+    if (!token) return;
     setIsSaving(true);
     setSaveMessage(null);
 
     try {
       await updateConfig({
+        sessionToken: token,
         enabled: formState.enabled,
         username: formState.username || undefined,
         showOnLanding: formState.showOnLanding,
@@ -49,6 +56,7 @@ export function SyncBoardX() {
       });
       setSaveMessage('Configuration saved!');
     } catch (error) {
+      if (handleAuthError(error)) return;
       setSaveMessage(`Error: ${error instanceof Error ? error.message : 'Failed to save'}`);
     } finally {
       setIsSaving(false);
@@ -56,10 +64,16 @@ export function SyncBoardX() {
   };
 
   const handleToggleTweetVisibility = async (tweetId: string, currentVisibility: boolean) => {
-    await toggleVisibility({
-      tweetId,
-      showOnLanding: !currentVisibility,
-    });
+    if (!token) return;
+    try {
+      await toggleVisibility({
+        sessionToken: token,
+        tweetId,
+        showOnLanding: !currentVisibility,
+      });
+    } catch (error) {
+      handleAuthError(error);
+    }
   };
 
   return (

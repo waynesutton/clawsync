@@ -3,13 +3,13 @@ import { v } from 'convex/values';
 import { components } from './_generated/api';
 import { listMessages } from '@convex-dev/agent';
 import { paginationOptsValidator } from 'convex/server';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Thread Management
  *
  * Manages conversation threads using @convex-dev/agent component API.
- * Thread and message data lives in component tables accessed via
- * listMessages() and components.agent queries.
+ * All public queries require a valid SyncBoard session.
  */
 
 // List threads by user (internal, for API)
@@ -22,13 +22,12 @@ export const list = internalQuery({
   handler: async (ctx, args) => {
     try {
       if (args.userId) {
-        // Use component API to list threads by user
         const result = await ctx.runQuery(
           components.agent.threads.listThreadsByUserId,
           {
             userId: args.userId,
             paginationOpts: args.paginationOpts ?? { cursor: null, numItems: 20 },
-          },
+          }
         );
         return result.page.map((t: Record<string, unknown>) => ({
           threadId: t._id,
@@ -36,7 +35,6 @@ export const list = internalQuery({
           metadata: t.metadata,
         }));
       }
-      // Without userId, return empty (component requires userId for listing)
       return [];
     } catch {
       return [];
@@ -71,14 +69,16 @@ export const getMessages = internalQuery({
   },
 });
 
-// Public query to list thread messages (for SyncBoard)
+// List threads for a user (SyncBoard admin only)
 export const listPublic = query({
   args: {
+    sessionToken: v.string(),
     userId: v.optional(v.string()),
     paginationOpts: v.optional(paginationOptsValidator),
   },
   returns: v.any(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     try {
       if (args.userId) {
         const result = await ctx.runQuery(
@@ -86,7 +86,7 @@ export const listPublic = query({
           {
             userId: args.userId,
             paginationOpts: args.paginationOpts ?? { cursor: null, numItems: 20 },
-          },
+          }
         );
         return result.page.map((t: Record<string, unknown>) => ({
           threadId: t._id,
@@ -94,24 +94,23 @@ export const listPublic = query({
           metadata: t.metadata,
         }));
       }
-      // Without userId filter, return empty
-      // (admin thread listing needs component-level access)
       return [];
     } catch {
-      // Component tables may not be populated yet
       return [];
     }
   },
 });
 
-// Get thread messages (public, for SyncBoard)
+// Get thread messages (SyncBoard admin only)
 export const getThreadMessages = query({
   args: {
+    sessionToken: v.string(),
     threadId: v.string(),
     paginationOpts: v.optional(paginationOptsValidator),
   },
   returns: v.any(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     try {
       const result = await listMessages(ctx, components.agent, {
         threadId: args.threadId,
@@ -140,13 +139,12 @@ export const create = internalMutation({
     threadId: v.string(),
   }),
   handler: async (ctx, args) => {
-    // Create thread via the agent component
     const thread = await ctx.runMutation(
       components.agent.threads.createThread,
       {
         userId: 'api',
         ...(args.title ? { title: args.title } : {}),
-      },
+      }
     );
     return { threadId: thread._id };
   },

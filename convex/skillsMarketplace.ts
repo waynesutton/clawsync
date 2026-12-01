@@ -5,18 +5,56 @@ import {
   internalQuery,
 } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Skills Marketplace queries and mutations.
  * The sync action (Node.js) lives in skillsMarketplaceActions.ts.
+ * All public functions require a valid SyncBoard session.
  */
 
-// ============================================
-// External Skill Sources
-// ============================================
+const safeSourceValidator = v.object({
+  _id: v.id('externalSkillSources'),
+  _creationTime: v.number(),
+  name: v.string(),
+  sourceType: v.union(
+    v.literal('skills_directory'),
+    v.literal('github_repo'),
+    v.literal('custom_registry')
+  ),
+  url: v.string(),
+  enabled: v.boolean(),
+  lastSyncedAt: v.optional(v.number()),
+  skillCount: v.optional(v.number()),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+});
+
+const importedSkillValidator = v.object({
+  _id: v.id('importedSkills'),
+  _creationTime: v.number(),
+  sourceId: v.id('externalSkillSources'),
+  externalId: v.string(),
+  name: v.string(),
+  description: v.string(),
+  content: v.string(),
+  category: v.optional(v.string()),
+  version: v.optional(v.string()),
+  author: v.optional(v.string()),
+  sourceUrl: v.optional(v.string()),
+  status: v.union(
+    v.literal('available'),
+    v.literal('active'),
+    v.literal('disabled')
+  ),
+  skillRegistryId: v.optional(v.id('skillRegistry')),
+  importedAt: v.number(),
+  updatedAt: v.number(),
+});
 
 export const addSource = mutation({
   args: {
+    sessionToken: v.string(),
     name: v.string(),
     sourceType: v.union(
       v.literal('skills_directory'),
@@ -28,6 +66,7 @@ export const addSource = mutation({
   },
   returns: v.id('externalSkillSources'),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const now = Date.now();
     return await ctx.db.insert('externalSkillSources', {
       name: args.name,
@@ -41,24 +80,39 @@ export const addSource = mutation({
   },
 });
 
-// List sources, stripping apiKey from response for security
+// List sources, stripping apiKey from response for security (SyncBoard admin only)
 export const listSources = query({
-  args: {},
-  returns: v.any(),
-  handler: async (ctx) => {
+  args: { sessionToken: v.string() },
+  returns: v.array(safeSourceValidator),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const sources = await ctx.db
       .query('externalSkillSources')
       .withIndex('by_enabled')
-      .collect();
-    // Never expose API keys to the client
-    return sources.map(({ apiKey: _key, ...rest }) => rest);
+      .take(100);
+    return sources.map((s) => ({
+      _id: s._id,
+      _creationTime: s._creationTime,
+      name: s.name,
+      sourceType: s.sourceType,
+      url: s.url,
+      enabled: s.enabled,
+      lastSyncedAt: s.lastSyncedAt,
+      skillCount: s.skillCount,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+    }));
   },
 });
 
 export const removeSource = mutation({
-  args: { id: v.id('externalSkillSources') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('externalSkillSources'),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const imported = await ctx.db
       .query('importedSkills')
       .withIndex('by_source', (q) => q.eq('sourceId', args.id))
@@ -68,10 +122,6 @@ export const removeSource = mutation({
     return null;
   },
 });
-
-// ============================================
-// Internal helpers for sync action
-// ============================================
 
 export const getSourceInternal = internalQuery({
   args: { id: v.id('externalSkillSources') },
@@ -148,15 +198,15 @@ export const updateSourceSync = internalMutation({
   },
 });
 
-// ============================================
-// Browse and Manage
-// ============================================
-
 export const listAvailable = query({
-  args: { limit: v.optional(v.number()) },
-  returns: v.any(),
+  args: {
+    sessionToken: v.string(),
+    limit: v.optional(v.number()),
+  },
+  returns: v.array(importedSkillValidator),
   handler: async (ctx, args) => {
-    const take = Math.min(args.limit ?? 50, 100); // Cap at 100
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const take = Math.min(Math.max(args.limit ?? 50, 1), 100);
     return await ctx.db
       .query('importedSkills')
       .withIndex('by_status', (q) => q.eq('status', 'available'))
@@ -165,17 +215,22 @@ export const listAvailable = query({
 });
 
 export const listImported = query({
-  args: {},
-  returns: v.any(),
-  handler: async (ctx) => {
-    return await ctx.db.query('importedSkills').collect();
+  args: { sessionToken: v.string() },
+  returns: v.array(importedSkillValidator),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return await ctx.db.query('importedSkills').take(200);
   },
 });
 
 export const activateSkill = mutation({
-  args: { importedSkillId: v.id('importedSkills') },
+  args: {
+    sessionToken: v.string(),
+    importedSkillId: v.id('importedSkills'),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const imported = await ctx.db.get(args.importedSkillId);
     if (!imported) return null;
     if (imported.status === 'active') return null;
@@ -209,9 +264,13 @@ export const activateSkill = mutation({
 });
 
 export const deactivateSkill = mutation({
-  args: { importedSkillId: v.id('importedSkills') },
+  args: {
+    sessionToken: v.string(),
+    importedSkillId: v.id('importedSkills'),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const imported = await ctx.db.get(args.importedSkillId);
     if (!imported) return null;
     if (imported.status !== 'active') return null;

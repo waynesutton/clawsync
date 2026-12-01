@@ -1,10 +1,35 @@
 import { internalMutation, internalQuery, query } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Stagehand job storage (queries/mutations).
  * Actions live in stagehandActions.ts (Node.js runtime).
  */
+
+const jobValidator = v.object({
+  _id: v.id('stagehandJobs'),
+  _creationTime: v.number(),
+  jobType: v.union(
+    v.literal('extract'),
+    v.literal('act'),
+    v.literal('observe'),
+    v.literal('agent')
+  ),
+  url: v.string(),
+  instruction: v.string(),
+  status: v.union(
+    v.literal('pending'),
+    v.literal('running'),
+    v.literal('completed'),
+    v.literal('failed')
+  ),
+  result: v.optional(v.string()),
+  errorMessage: v.optional(v.string()),
+  durationMs: v.optional(v.number()),
+  createdAt: v.number(),
+  completedAt: v.optional(v.number()),
+});
 
 // Internal: create a job record
 export const createJob = internalMutation({
@@ -69,25 +94,31 @@ export const failJob = internalMutation({
 // Internal query for listing jobs
 export const listJobsQuery = internalQuery({
   args: { limit: v.optional(v.number()) },
-  returns: v.any(),
+  returns: v.array(jobValidator),
   handler: async (ctx, args) => {
+    const take = Math.min(Math.max(args.limit ?? 20, 1), 100);
     return await ctx.db
       .query('stagehandJobs')
       .withIndex('by_createdAt')
       .order('desc')
-      .take(args.limit ?? 20);
+      .take(take);
   },
 });
 
-// Public query for listing jobs (frontend can subscribe)
+// Public query for listing jobs (SyncBoard admin only)
 export const listJobs = query({
-  args: { limit: v.optional(v.number()) },
-  returns: v.any(),
+  args: {
+    sessionToken: v.string(),
+    limit: v.optional(v.number()),
+  },
+  returns: v.array(jobValidator),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const take = Math.min(Math.max(args.limit ?? 20, 1), 100);
     return await ctx.db
       .query('stagehandJobs')
       .withIndex('by_createdAt')
       .order('desc')
-      .take(args.limit ?? 20);
+      .take(take);
   },
 });

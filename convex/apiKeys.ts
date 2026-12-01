@@ -1,11 +1,13 @@
 import { query, mutation, internalQuery, internalMutation } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * API Keys Management
  *
  * Manages API keys for external access to ClawSync.
  * Keys are hashed using SHA-256 before storage.
+ * All public functions require a valid SyncBoard session.
  *
  * Key types:
  * - agent: Access to chat/agent API
@@ -48,6 +50,23 @@ export const ALL_SCOPES = [
   ...API_SCOPES.admin,
 ];
 
+const maskedKeyValidator = v.object({
+  _id: v.id('apiKeys'),
+  name: v.string(),
+  description: v.optional(v.string()),
+  keyPrefix: v.string(),
+  keyType: v.union(v.literal('agent'), v.literal('data'), v.literal('admin')),
+  scopes: v.array(v.string()),
+  rateLimitPerMinute: v.number(),
+  rateLimitPerDay: v.optional(v.number()),
+  allowedOrigins: v.optional(v.array(v.string())),
+  expiresAt: v.optional(v.number()),
+  lastUsedAt: v.optional(v.number()),
+  usageCount: v.number(),
+  isActive: v.boolean(),
+  createdAt: v.number(),
+});
+
 // Generate a cryptographically secure API key
 function generateApiKey(type: 'agent' | 'data' | 'admin'): string {
   const prefix = type === 'admin' ? 'cs_admin_' : type === 'agent' ? 'cs_agent_' : 'cs_data_';
@@ -70,14 +89,16 @@ async function hashApiKey(key: string): Promise<string> {
 
 // Get all API keys (masked)
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { sessionToken: v.string() },
+  returns: v.array(maskedKeyValidator),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+
     const keys = await ctx.db
       .query('apiKeys')
       .order('desc')
       .take(100);
 
-    // Return masked keys
     return keys.map((key) => ({
       _id: key._id,
       name: key.name,
@@ -99,12 +120,36 @@ export const list = query({
 
 // Get API key by ID
 export const get = query({
-  args: { id: v.id('apiKeys') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('apiKeys'),
+  },
+  returns: v.union(
+    v.object({
+      _id: v.id('apiKeys'),
+      name: v.string(),
+      description: v.optional(v.string()),
+      keyPrefix: v.string(),
+      keyType: v.union(v.literal('agent'), v.literal('data'), v.literal('admin')),
+      scopes: v.array(v.string()),
+      rateLimitPerMinute: v.number(),
+      rateLimitPerDay: v.optional(v.number()),
+      allowedOrigins: v.optional(v.array(v.string())),
+      allowedIps: v.optional(v.array(v.string())),
+      expiresAt: v.optional(v.number()),
+      lastUsedAt: v.optional(v.number()),
+      usageCount: v.number(),
+      isActive: v.boolean(),
+      createdAt: v.number(),
+    }),
+    v.null()
+  ),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+
     const key = await ctx.db.get(args.id);
     if (!key) return null;
 
-    // Return masked key
     return {
       _id: key._id,
       name: key.name,
@@ -145,6 +190,7 @@ export const validateKey = internalQuery({
 // Create a new API key
 export const create = mutation({
   args: {
+    sessionToken: v.string(),
     name: v.string(),
     description: v.optional(v.string()),
     keyType: v.union(
@@ -159,18 +205,25 @@ export const create = mutation({
     allowedIps: v.optional(v.array(v.string())),
     expiresAt: v.optional(v.number()),
   },
+  returns: v.object({
+    id: v.id('apiKeys'),
+    key: v.string(),
+    keyPrefix: v.string(),
+  }),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+
     // Generate the API key
     const plainKey = generateApiKey(args.keyType);
     const keyHash = await hashApiKey(plainKey);
-    const keyPrefix = plainKey.slice(0, 16); // e.g., "cs_agent_abc123"
+    const keyPrefix = plainKey.slice(0, 16);
 
-    // Default scopes based on key type (spread to create mutable arrays)
-    const defaultScopes: Array<string> = args.keyType === 'admin'
-      ? [...API_SCOPES.admin, ...API_SCOPES.agent, ...API_SCOPES.data]
-      : args.keyType === 'agent'
-        ? [...API_SCOPES.agent]
-        : [...API_SCOPES.data];
+    const defaultScopes: Array<string> =
+      args.keyType === 'admin'
+        ? [...API_SCOPES.admin, ...API_SCOPES.agent, ...API_SCOPES.data]
+        : args.keyType === 'agent'
+          ? [...API_SCOPES.agent]
+          : [...API_SCOPES.data];
 
     const now = Date.now();
     const keyId = await ctx.db.insert('apiKeys', {
@@ -204,6 +257,7 @@ export const create = mutation({
 // Update API key settings
 export const update = mutation({
   args: {
+    sessionToken: v.string(),
     id: v.id('apiKeys'),
     name: v.optional(v.string()),
     description: v.optional(v.string()),
@@ -215,56 +269,84 @@ export const update = mutation({
     expiresAt: v.optional(v.number()),
     isActive: v.optional(v.boolean()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
-    const { id, ...updates } = args;
+    const { sessionToken, id, ...updates } = args;
+    await requireSyncboardSession(ctx, sessionToken);
     await ctx.db.patch(id, {
       ...updates,
       updatedAt: Date.now(),
     });
+    return null;
   },
 });
 
 // Revoke an API key
 export const revoke = mutation({
-  args: { id: v.id('apiKeys') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('apiKeys'),
+  },
+  returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+
     await ctx.db.patch(args.id, {
       isActive: false,
       updatedAt: Date.now(),
     });
+    return null;
   },
 });
 
 // Delete an API key
 export const remove = mutation({
-  args: { id: v.id('apiKeys') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('apiKeys'),
+  },
+  returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+
     await ctx.db.delete(args.id);
+    return null;
   },
 });
 
 // Record API key usage (internal)
 export const recordUsage = internalMutation({
   args: { id: v.id('apiKeys') },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const key = await ctx.db.get(args.id);
-    if (!key) return;
+    if (!key) return null;
 
     await ctx.db.patch(args.id, {
       lastUsedAt: Date.now(),
       usageCount: key.usageCount + 1,
     });
+    return null;
   },
 });
 
 // Regenerate an API key (creates new key, keeps settings)
 export const regenerate = mutation({
-  args: { id: v.id('apiKeys') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('apiKeys'),
+  },
+  returns: v.object({
+    id: v.id('apiKeys'),
+    key: v.string(),
+    keyPrefix: v.string(),
+  }),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+
     const existing = await ctx.db.get(args.id);
     if (!existing) throw new Error('API key not found');
 
-    // Generate new key
     const plainKey = generateApiKey(existing.keyType);
     const keyHash = await hashApiKey(plainKey);
     const keyPrefix = plainKey.slice(0, 16);

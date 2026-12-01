@@ -12,6 +12,7 @@ import {
   FloppyDisk,
   Robot,
 } from '@phosphor-icons/react';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoardAgentDetail
@@ -26,14 +27,15 @@ export function SyncBoardAgentDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const agentId = id as Id<'agents'>;
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
 
-  const agent = useQuery(api.agents.get, { agentId });
-  const souls = useQuery(api.souls.list);
-  const skillAssignments = useQuery(api.agentAssignments.listSkills, { agentId });
-  const mcpAssignments = useQuery(api.agentAssignments.listMcpServers, { agentId });
-  const allSkills = useQuery(api.skillRegistry.list);
-  const mcpServers = useQuery(api.mcpServers.list);
-  const activityFeed = useQuery(api.activityLog.listByAgent, { agentId, limit: 50 });
+  const agent = useQuery(api.agents.get, hasToken ? { sessionToken: token, agentId } : 'skip');
+  const souls = useQuery(api.souls.list, hasToken ? { sessionToken: token } : 'skip');
+  const skillAssignments = useQuery(api.agentAssignments.listSkills, hasToken ? { sessionToken: token, agentId } : 'skip');
+  const mcpAssignments = useQuery(api.agentAssignments.listMcpServers, hasToken ? { sessionToken: token, agentId } : 'skip');
+  const allSkills = useQuery(api.skillRegistry.list, hasToken ? { sessionToken: token } : 'skip');
+  const mcpServers = useQuery(api.mcpServers.list, hasToken ? { sessionToken: token } : 'skip');
+  const activityFeed = useQuery(api.activityLog.listByAgent, hasToken ? { sessionToken: token, agentId, limit: 50 } : 'skip');
 
   const updateAgent = useMutation(api.agents.update);
   const removeAgent = useMutation(api.agents.remove);
@@ -75,21 +77,32 @@ export function SyncBoardAgentDetail() {
   }
 
   const handleSave = async () => {
-    await updateAgent({
-      agentId,
-      name: editName,
-      description: editDescription || undefined,
-      model: editModel,
-      modelProvider: editProvider,
-      soulId: editSoulId ? (editSoulId as any) : undefined,
-      soulDocument: editSoulDoc || undefined,
-      systemPrompt: editSystemPrompt || undefined,
-    });
+    if (!token) return;
+    try {
+      await updateAgent({
+        sessionToken: token,
+        agentId,
+        name: editName,
+        description: editDescription || undefined,
+        model: editModel,
+        modelProvider: editProvider,
+        soulId: editSoulId ? (editSoulId as Id<'souls'>) : undefined,
+        soulDocument: editSoulDoc || undefined,
+        systemPrompt: editSystemPrompt || undefined,
+      });
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   const handleDelete = async () => {
-    await removeAgent({ agentId });
-    navigate('/syncboard/agents');
+    if (!token) return;
+    try {
+      await removeAgent({ sessionToken: token, agentId });
+      navigate('/syncboard/agents');
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   const tabs: Array<{ id: Tab; label: string }> = [
@@ -424,8 +437,8 @@ export function SyncBoardAgentDetail() {
                     <button
                       onClick={() =>
                         isAssigned
-                          ? removeSkill({ agentId, skillId: skill._id })
-                          : assignSkill({ agentId, skillId: skill._id })
+                          ? removeSkill({ sessionToken: token, agentId, skillId: skill._id })
+                          : assignSkill({ sessionToken: token, agentId, skillId: skill._id })
                       }
                       style={{
                         padding: '4px 12px',
@@ -479,8 +492,8 @@ export function SyncBoardAgentDetail() {
                     <button
                       onClick={() =>
                         isAssigned
-                          ? removeMcp({ agentId, mcpServerId: server._id })
-                          : assignMcp({ agentId, mcpServerId: server._id })
+                          ? removeMcp({ sessionToken: token, agentId, mcpServerId: server._id })
+                          : assignMcp({ sessionToken: token, agentId, mcpServerId: server._id })
                       }
                       style={{
                         padding: '4px 12px',

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useAction } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoard Memory Page (Supermemory)
@@ -10,7 +11,8 @@ import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
  * Requires SUPERMEMORY_API_KEY environment variable.
  */
 export function SyncBoardMemory() {
-  const config = useQuery(api.supermemory.getConfig);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const config = useQuery(api.supermemory.getConfig, hasToken ? { sessionToken: token } : 'skip');
   const updateConfig = useMutation(api.supermemory.updateConfig);
   const addMemory = useAction(api.supermemoryActions.addMemory);
   const searchMemories = useAction(api.supermemoryActions.searchMemories);
@@ -25,13 +27,14 @@ export function SyncBoardMemory() {
     if (!searchQuery) return;
     setSearching(true);
     try {
-      const result = await searchMemories({ query: searchQuery, limit: 10 });
-      const results = (result.results ?? []).map((r: any) => ({
+      const result = await searchMemories({ sessionToken: token, query: searchQuery, limit: 10 });
+      const results = (result.results ?? []).map((r: { content?: string | null; score?: number }) => ({
         content: r.content ?? '',
         score: r.score,
       }));
       setSearchResults(results);
-    } catch {
+    } catch (err) {
+      if (handleAuthError(err)) return;
       setSearchResults([]);
     } finally {
       setSearching(false);
@@ -42,9 +45,10 @@ export function SyncBoardMemory() {
     if (!newMemory) return;
     setAdding(true);
     try {
-      await addMemory({ content: newMemory });
+      await addMemory({ sessionToken: token, content: newMemory });
       setNewMemory('');
     } catch (err) {
+      if (handleAuthError(err)) return;
       console.error('Failed to add memory:', err);
     } finally {
       setAdding(false);
@@ -67,7 +71,7 @@ export function SyncBoardMemory() {
               <input
                 type="checkbox"
                 checked={config?.enabled ?? false}
-                onChange={(e) => updateConfig({ enabled: e.target.checked })}
+                onChange={(e) => updateConfig({ sessionToken: token, enabled: e.target.checked })}
               />
               <span>Enable Supermemory</span>
             </label>
@@ -75,7 +79,7 @@ export function SyncBoardMemory() {
               <input
                 type="checkbox"
                 checked={config?.autoStoreConversations ?? true}
-                onChange={(e) => updateConfig({ autoStoreConversations: e.target.checked })}
+                onChange={(e) => updateConfig({ sessionToken: token, autoStoreConversations: e.target.checked })}
               />
               <span>Auto-store conversations</span>
             </label>
@@ -83,7 +87,7 @@ export function SyncBoardMemory() {
               <input
                 type="checkbox"
                 checked={config?.autoInjectContext ?? true}
-                onChange={(e) => updateConfig({ autoInjectContext: e.target.checked })}
+                onChange={(e) => updateConfig({ sessionToken: token, autoInjectContext: e.target.checked })}
               />
               <span>Auto-inject context into agent</span>
             </label>
@@ -93,7 +97,7 @@ export function SyncBoardMemory() {
                 type="number"
                 className="input"
                 value={config?.maxMemoriesPerQuery ?? 5}
-                onChange={(e) => updateConfig({ maxMemoriesPerQuery: parseInt(e.target.value) || 5 })}
+                onChange={(e) => updateConfig({ sessionToken: token, maxMemoriesPerQuery: parseInt(e.target.value) || 5 })}
                 min={1}
                 max={20}
                 style={{ width: 80 }}

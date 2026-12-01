@@ -3,9 +3,11 @@ import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
 import { Id } from '../../convex/_generated/dataModel';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 export function SyncBoardApi() {
-  const apiKeys = useQuery(api.apiKeys.list);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const apiKeys = useQuery(api.apiKeys.list, hasToken ? { sessionToken: token } : 'skip');
   const createKey = useMutation(api.apiKeys.create);
   const revokeKey = useMutation(api.apiKeys.revoke);
   const deleteKey = useMutation(api.apiKeys.remove);
@@ -19,7 +21,11 @@ export function SyncBoardApi() {
 
   const usageSummary = useQuery(
     api.apiUsage.getSummary,
-    selectedKeyId ? { apiKeyId: selectedKeyId } : { days: 7 }
+    hasToken
+      ? selectedKeyId
+        ? { sessionToken: token, apiKeyId: selectedKeyId }
+        : { sessionToken: token, days: 7 }
+      : 'skip'
   );
 
   const handleCreateKey = async () => {
@@ -27,6 +33,7 @@ export function SyncBoardApi() {
 
     try {
       const result = await createKey({
+        sessionToken: token,
         name: newKeyName,
         description: newKeyDescription || undefined,
         keyType: newKeyType,
@@ -37,6 +44,7 @@ export function SyncBoardApi() {
       setNewKeyDescription('');
       setIsCreating(false);
     } catch (error) {
+      if (handleAuthError(error)) return;
       console.error('Failed to create API key:', error);
     }
   };
@@ -193,14 +201,14 @@ export function SyncBoardApi() {
                   {key.isActive ? (
                     <button
                       className="btn btn-ghost btn-sm"
-                      onClick={() => revokeKey({ id: key._id })}
+                      onClick={() => revokeKey({ sessionToken: token, id: key._id }).catch(handleAuthError)}
                     >
                       Revoke
                     </button>
                   ) : (
                     <button
                       className="btn btn-ghost btn-sm"
-                      onClick={() => deleteKey({ id: key._id })}
+                      onClick={() => deleteKey({ sessionToken: token, id: key._id }).catch(handleAuthError)}
                     >
                       Delete
                     </button>

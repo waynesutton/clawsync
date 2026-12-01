@@ -4,6 +4,7 @@ import { api } from '../../convex/_generated/api';
 // Multi-agent feed page
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
 import { AgentFeedItem } from '../components/agents/AgentFeedItem';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoardAgentFeed
@@ -13,8 +14,12 @@ import { AgentFeedItem } from '../components/agents/AgentFeedItem';
  */
 
 export function SyncBoardAgentFeed() {
-  const agents = useQuery(api.agents.list);
-  const allActivity = useQuery(api.activityLog.list, { limit: 200 });
+  const { token, hasToken } = useSyncboardToken();
+  const agents = useQuery(api.agents.list, hasToken ? { sessionToken: token } : 'skip');
+  const allActivity = useQuery(
+    api.activityLog.list,
+    hasToken ? { sessionToken: token, limit: 200 } : 'skip'
+  );
   const [selectedAgentIds, setSelectedAgentIds] = useState<Set<string>>(new Set());
 
   // Build agent name lookup

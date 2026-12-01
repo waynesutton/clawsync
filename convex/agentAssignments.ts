@@ -1,52 +1,55 @@
 import { query, mutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Per-Agent Skill and MCP Server Assignments
  *
  * Controls which skills and MCP servers each agent can access.
  * Used by toolLoader to filter tools per-agent.
+ * All public functions require a valid SyncBoard session.
  */
-
-// ============================================
-// Skill Assignments
-// ============================================
 
 // List skill assignments for an agent
 export const listSkills = query({
-  args: { agentId: v.id('agents') },
+  args: {
+    sessionToken: v.string(),
+    agentId: v.id('agents'),
+  },
   returns: v.array(
     v.object({
       _id: v.id('agentSkillAssignments'),
+      _creationTime: v.number(),
       agentId: v.id('agents'),
       skillId: v.id('skillRegistry'),
       enabled: v.boolean(),
     })
   ),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     return await ctx.db
       .query('agentSkillAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
-      .collect();
+      .take(100);
   },
 });
 
 // Assign a skill to an agent (idempotent)
 export const assignSkill = mutation({
   args: {
+    sessionToken: v.string(),
     agentId: v.id('agents'),
     skillId: v.id('skillRegistry'),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    // Check if assignment already exists
+    await requireSyncboardSession(ctx, args.sessionToken);
     const existing = await ctx.db
       .query('agentSkillAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
       .collect();
     const found = existing.find((a) => a.skillId === args.skillId);
     if (found) {
-      // Re-enable if disabled
       if (!found.enabled) {
         await ctx.db.patch(found._id, { enabled: true });
       }
@@ -65,11 +68,13 @@ export const assignSkill = mutation({
 // Remove a skill assignment from an agent
 export const removeSkill = mutation({
   args: {
+    sessionToken: v.string(),
     agentId: v.id('agents'),
     skillId: v.id('skillRegistry'),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const assignments = await ctx.db
       .query('agentSkillAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
@@ -85,11 +90,13 @@ export const removeSkill = mutation({
 // Toggle a skill assignment on/off
 export const toggleSkill = mutation({
   args: {
+    sessionToken: v.string(),
     assignmentId: v.id('agentSkillAssignments'),
     enabled: v.boolean(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     await ctx.db.patch(args.assignmentId, { enabled: args.enabled });
     return null;
   },
@@ -104,43 +111,44 @@ export const getAgentSkillIds = internalQuery({
       .query('agentSkillAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
       .collect();
-    return assignments
-      .filter((a) => a.enabled)
-      .map((a) => a.skillId);
+    return assignments.filter((a) => a.enabled).map((a) => a.skillId);
   },
 });
 
-// ============================================
-// MCP Server Assignments
-// ============================================
-
 // List MCP server assignments for an agent
 export const listMcpServers = query({
-  args: { agentId: v.id('agents') },
+  args: {
+    sessionToken: v.string(),
+    agentId: v.id('agents'),
+  },
   returns: v.array(
     v.object({
       _id: v.id('agentMcpAssignments'),
+      _creationTime: v.number(),
       agentId: v.id('agents'),
       mcpServerId: v.id('mcpServers'),
       enabled: v.boolean(),
     })
   ),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     return await ctx.db
       .query('agentMcpAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
-      .collect();
+      .take(100);
   },
 });
 
 // Assign an MCP server to an agent (idempotent)
 export const assignMcpServer = mutation({
   args: {
+    sessionToken: v.string(),
     agentId: v.id('agents'),
     mcpServerId: v.id('mcpServers'),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const existing = await ctx.db
       .query('agentMcpAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
@@ -165,11 +173,13 @@ export const assignMcpServer = mutation({
 // Remove an MCP server assignment from an agent
 export const removeMcpServer = mutation({
   args: {
+    sessionToken: v.string(),
     agentId: v.id('agents'),
     mcpServerId: v.id('mcpServers'),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const assignments = await ctx.db
       .query('agentMcpAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
@@ -185,11 +195,13 @@ export const removeMcpServer = mutation({
 // Toggle an MCP server assignment on/off
 export const toggleMcpServer = mutation({
   args: {
+    sessionToken: v.string(),
     assignmentId: v.id('agentMcpAssignments'),
     enabled: v.boolean(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     await ctx.db.patch(args.assignmentId, { enabled: args.enabled });
     return null;
   },
@@ -204,8 +216,6 @@ export const getAgentMcpIds = internalQuery({
       .query('agentMcpAssignments')
       .withIndex('by_agentId', (q) => q.eq('agentId', args.agentId))
       .collect();
-    return assignments
-      .filter((a) => a.enabled)
-      .map((a) => a.mcpServerId);
+    return assignments.filter((a) => a.enabled).map((a) => a.mcpServerId);
   },
 });

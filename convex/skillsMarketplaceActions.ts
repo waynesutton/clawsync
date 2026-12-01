@@ -1,21 +1,58 @@
 'use node';
 
 import { action } from './_generated/server';
-import { v } from 'convex/values';
+import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
+import { requireSyncboardAction } from './lib/syncboardAction';
+import { rateLimiter } from './rateLimits';
 
 /**
  * Skills Marketplace sync action (Node.js runtime).
  * Fetches skills from external sources (GitHub, Skills Directory, custom registries).
+ * Requires a valid SyncBoard session and blocks private/loopback URLs.
  */
 
+function assertSafeExternalUrl(rawUrl: string): URL {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only HTTPS URLs are allowed for external skill sources');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('169.254.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  ) {
+    throw new Error('Private or loopback hosts are not allowed');
+  }
+  return parsed;
+}
+
 export const syncSource = action({
-  args: { sourceId: v.id('externalSkillSources') },
+  args: {
+    sessionToken: v.string(),
+    sourceId: v.id('externalSkillSources'),
+  },
   returns: v.object({
     imported: v.number(),
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `marketplace_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     const source = await ctx.runQuery(
       internal.skillsMarketplace.getSourceInternal,
       { id: args.sourceId }
@@ -40,8 +77,10 @@ export const syncSource = action({
       if (source.sourceType === 'github_repo') {
         skills = await fetchGitHubSkills(source.url, source.apiKey);
       } else if (source.sourceType === 'skills_directory') {
+        assertSafeExternalUrl(source.url);
         skills = await fetchSkillsDirectory(source.url);
       } else if (source.sourceType === 'custom_registry') {
+        assertSafeExternalUrl(source.url);
         skills = await fetchCustomRegistry(source.url, source.apiKey);
       }
     } catch (error) {
@@ -76,10 +115,6 @@ export const syncSource = action({
   },
 });
 
-// ============================================
-// Fetch Helpers
-// ============================================
-
 async function fetchGitHubSkills(
   repoPath: string,
   token?: string
@@ -94,6 +129,10 @@ async function fetchGitHubSkills(
     sourceUrl?: string;
   }>
 > {
+  if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repoPath)) {
+    throw new Error('GitHub repository must be in owner/repo format');
+  }
+
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github.v3+json',
   };

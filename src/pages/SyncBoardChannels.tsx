@@ -2,6 +2,7 @@ import React from 'react';
 import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 import {
   TelegramLogo,
   WhatsappLogo,
@@ -35,12 +36,18 @@ const channelInfo: Record<string, { icon: React.ReactNode; description: string }
 };
 
 export function SyncBoardChannels() {
-  const channels = useQuery(api.channelConfig.list);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const channels = useQuery(api.channelConfig.list, hasToken ? { sessionToken: token } : 'skip');
   const toggleChannel = useMutation(api.channelConfig.toggle);
-  const seedChannels = useMutation(api.channelConfig.seed);
+  const initChannels = useMutation(api.channelConfig.initializeDefaults);
 
   const handleSeed = async () => {
-    await seedChannels({});
+    if (!token) return;
+    try {
+      await initChannels({ sessionToken: token });
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   return (
@@ -95,7 +102,14 @@ export function SyncBoardChannels() {
                 <div className="channel-actions">
                   <button
                     className={`btn ${channel.enabled ? 'btn-secondary' : 'btn-primary'}`}
-                    onClick={() => toggleChannel({ id: channel._id })}
+                    onClick={async () => {
+                      if (!token) return;
+                      try {
+                        await toggleChannel({ sessionToken: token, id: channel._id });
+                      } catch (err) {
+                        handleAuthError(err);
+                      }
+                    }}
                   >
                     {channel.enabled ? 'Disable' : 'Enable'}
                   </button>

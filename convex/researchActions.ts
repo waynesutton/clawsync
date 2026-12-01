@@ -1,19 +1,23 @@
 'use node';
 
 import { action } from './_generated/server';
-import { v } from 'convex/values';
-import { api, internal } from './_generated/api';
+import { ConvexError, v } from 'convex/values';
+import { internal } from './_generated/api';
+import { requireSyncboardAction } from './lib/syncboardAction';
+import { rateLimiter } from './rateLimits';
 
 /**
  * Research Execution Actions (Node.js runtime)
  *
  * Orchestrates Stagehand, Firecrawl, X API, and external APIs
  * to gather and synthesize research findings.
+ * All public actions require a valid SyncBoard session.
  */
 
 // Run competitive research
 export const runCompetitiveResearch = action({
   args: {
+    sessionToken: v.string(),
     projectId: v.id('researchProjects'),
     targets: v.array(v.string()), // URLs or company names
   },
@@ -22,6 +26,14 @@ export const runCompetitiveResearch = action({
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `research_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     await ctx.runMutation(internal.research.setProjectStatus, {
       id: args.projectId,
       status: 'running',
@@ -30,21 +42,21 @@ export const runCompetitiveResearch = action({
     let findingsCount = 0;
 
     try {
-      for (const target of args.targets) {
-        // Use Firecrawl to scrape each target
+      for (const target of args.targets.slice(0, 20)) {
         try {
-          const { jobId } = await ctx.runMutation(
-            api.firecrawl.scrape as any,
+          const { jobId }: { jobId: string } = await ctx.runMutation(
+            internal.firecrawl.scrapeInternal,
             { url: target, options: { formats: ['markdown', 'links'] } }
           );
 
-          // Wait briefly for scrape to complete
           await new Promise((resolve) => setTimeout(resolve, 5000));
 
-          const content = await ctx.runQuery(
-            api.firecrawl.getContent as any,
-            { id: jobId }
-          );
+          const content: {
+            markdown?: string;
+            metadata?: { title?: string };
+          } | null = await ctx.runQuery(internal.firecrawl.getContentInternal, {
+            id: jobId,
+          });
 
           if (content?.markdown) {
             await ctx.runMutation(internal.research.addFinding, {
@@ -58,7 +70,6 @@ export const runCompetitiveResearch = action({
             findingsCount++;
           }
         } catch (err) {
-          // Firecrawl may not be configured; continue with other targets
           console.warn(`Failed to scrape ${target}:`, err);
         }
       }
@@ -85,6 +96,7 @@ export const runCompetitiveResearch = action({
 // Run topic research (web scraping + AI)
 export const runTopicResearch = action({
   args: {
+    sessionToken: v.string(),
     projectId: v.id('researchProjects'),
     keywords: v.array(v.string()),
     urls: v.optional(v.array(v.string())),
@@ -94,6 +106,14 @@ export const runTopicResearch = action({
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `research_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     await ctx.runMutation(internal.research.setProjectStatus, {
       id: args.projectId,
       status: 'running',
@@ -102,21 +122,23 @@ export const runTopicResearch = action({
     let findingsCount = 0;
 
     try {
-      const urls = args.urls ?? [];
+      const urls = (args.urls ?? []).slice(0, 20);
 
       for (const url of urls) {
         try {
-          const { jobId } = await ctx.runMutation(
-            api.firecrawl.scrape as any,
+          const { jobId }: { jobId: string } = await ctx.runMutation(
+            internal.firecrawl.scrapeInternal,
             { url, options: { formats: ['markdown'] } }
           );
 
           await new Promise((resolve) => setTimeout(resolve, 5000));
 
-          const content = await ctx.runQuery(
-            api.firecrawl.getContent as any,
-            { id: jobId }
-          );
+          const content: {
+            markdown?: string;
+            metadata?: { title?: string };
+          } | null = await ctx.runQuery(internal.firecrawl.getContentInternal, {
+            id: jobId,
+          });
 
           if (content?.markdown) {
             await ctx.runMutation(internal.research.addFinding, {
@@ -155,6 +177,7 @@ export const runTopicResearch = action({
 // Run real-time research from X/Twitter
 export const runRealtimeResearch = action({
   args: {
+    sessionToken: v.string(),
     projectId: v.id('researchProjects'),
     query: v.string(),
     maxResults: v.optional(v.number()),
@@ -164,6 +187,14 @@ export const runRealtimeResearch = action({
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `research_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     await ctx.runMutation(internal.research.setProjectStatus, {
       id: args.projectId,
       status: 'running',
@@ -172,14 +203,17 @@ export const runRealtimeResearch = action({
     let findingsCount = 0;
 
     try {
-      // Use X API to search recent tweets
-      const searchResult = await ctx.runAction(
-        api.xTwitterActions.searchRecentTweets as any,
-        {
-          query: args.query,
-          maxResults: args.maxResults ?? 20,
-        }
-      );
+      const searchResult: {
+        data?: Array<{
+          id: string;
+          text: string;
+          author_id?: string;
+          public_metrics?: unknown;
+        }>;
+      } = await ctx.runAction(internal.xTwitterActions.searchRecentTweetsInternal, {
+        query: args.query,
+        maxResults: args.maxResults ?? 20,
+      });
 
       if (searchResult?.data) {
         for (const tweet of searchResult.data) {
@@ -220,6 +254,7 @@ export const runRealtimeResearch = action({
 // Run API-based research from external sources
 export const runApiResearch = action({
   args: {
+    sessionToken: v.string(),
     projectId: v.id('researchProjects'),
     sourceConfigs: v.array(
       v.object({
@@ -234,6 +269,14 @@ export const runApiResearch = action({
     error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    const session = await requireSyncboardAction(ctx, args.sessionToken);
+    const { ok } = await rateLimiter.limit(ctx, 'adminPaidAction', {
+      key: `research_${session.sessionId}`,
+    });
+    if (!ok) {
+      throw new ConvexError('RATE_LIMITED');
+    }
+
     await ctx.runMutation(internal.research.setProjectStatus, {
       id: args.projectId,
       status: 'running',
@@ -242,7 +285,7 @@ export const runApiResearch = action({
     let findingsCount = 0;
 
     try {
-      for (const source of args.sourceConfigs) {
+      for (const source of args.sourceConfigs.slice(0, 20)) {
         try {
           const headers: Record<string, string> = source.headers
             ? JSON.parse(source.headers)

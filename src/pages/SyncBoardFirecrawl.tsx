@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoard Firecrawl Page
@@ -10,6 +11,7 @@ import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
  * Requires FIRECRAWL_API_KEY environment variable.
  */
 export function SyncBoardFirecrawl() {
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
   const [url, setUrl] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -21,7 +23,7 @@ export function SyncBoardFirecrawl() {
   // Reactively get content when jobId is set
   const content = useQuery(
     api.firecrawl.getContent,
-    jobId ? { id: jobId } : 'skip'
+    jobId && hasToken ? { sessionToken: token, id: jobId } : 'skip'
   );
 
   const handleScrape = async () => {
@@ -31,9 +33,14 @@ export function SyncBoardFirecrawl() {
     setJobId(null);
 
     try {
-      const result = await scrape({ url, options: { formats: ['markdown'] } });
+      const result = await scrape({
+        sessionToken: token,
+        url,
+        options: { formats: ['markdown'] },
+      });
       setJobId(result.jobId);
     } catch (err) {
+      if (handleAuthError(err)) return;
       setError(err instanceof Error ? err.message : 'Scrape failed');
     } finally {
       setLoading(false);
@@ -43,9 +50,10 @@ export function SyncBoardFirecrawl() {
   const handleInvalidate = async () => {
     if (!url) return;
     try {
-      await invalidate({ url });
+      await invalidate({ sessionToken: token, url });
       setJobId(null);
     } catch (err) {
+      if (handleAuthError(err)) return;
       setError(err instanceof Error ? err.message : 'Invalidation failed');
     }
   };
