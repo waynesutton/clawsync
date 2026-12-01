@@ -7,7 +7,8 @@ Brief descriptions of key files in the ClawSync codebase.
 | File | Description |
 |------|-------------|
 | `CLAUDE.md` | Project instructions for Claude Code AI assistant |
-| `README.md` | Project documentation with setup and deployment guides |
+| `README.md` | Project documentation with setup, security notice, and deployment guides |
+| `SECURITY.md` | SyncBoard auth model, public surface allowlist, rate limits, and reporting policy |
 | `features.html` | Standalone HTML features page for marketing |
 | `docs.html` | Comprehensive documentation with multi-agent system docs |
 | `package.json` | Node.js dependencies and scripts |
@@ -71,6 +72,14 @@ Brief descriptions of key files in the ClawSync codebase.
 | File | Description |
 |------|-------------|
 | `encryption.ts` | Encryption utilities (AES-256-GCM placeholder) |
+| `syncboard.ts` | Server-side SyncBoard session check (`requireSyncboardSession`), TTL constants, and constant-time comparison |
+| `syncboardAction.ts` | SyncBoard action session check (`requireSyncboardAction`) delegating to `internal.syncboardAuth.requireSessionInternal` |
+
+## tests/
+
+| File | Description |
+|------|-------------|
+| `syncboard.test.ts` | Unit tests for SyncBoard fail-closed auth, session TTL, constant-time comparison, and public surface allowlist |
 
 ## src/ (Frontend)
 
@@ -137,6 +146,7 @@ Brief descriptions of key files in the ClawSync codebase.
 | File | Description |
 |------|-------------|
 | `useChat.ts` | Chat state and message handling hook |
+| `useSyncboardToken.ts` | SyncBoard session token storage in `sessionStorage` with `UNAUTHORIZED` redirect handling |
 
 ## content/
 

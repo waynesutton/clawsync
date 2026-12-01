@@ -1,23 +1,35 @@
 import { query, mutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Channel Secrets
  *
- * Encrypted storage for channel-specific secrets (bot tokens, signing secrets).
- * Same security model as skillSecrets.
+ * Storage for channel-specific secrets (bot tokens, signing secrets).
+ * All public functions require a valid SyncBoard session.
  */
 
 // Get secrets for a channel (masked for SyncBoard display)
 export const listMasked = query({
-  args: { channelId: v.id('channelConfig') },
+  args: {
+    sessionToken: v.string(),
+    channelId: v.id('channelConfig'),
+  },
+  returns: v.array(
+    v.object({
+      _id: v.id('channelSecrets'),
+      key: v.string(),
+      maskedValue: v.string(),
+      createdAt: v.number(),
+    })
+  ),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const secrets = await ctx.db
       .query('channelSecrets')
       .withIndex('by_channel', (q) => q.eq('channelId', args.channelId))
-      .collect();
+      .take(100);
 
-    // Mask values - only show last 4 chars
     return secrets.map((s) => ({
       _id: s._id,
       key: s.key,
@@ -30,6 +42,16 @@ export const listMasked = query({
 // Get secrets for a channel (internal, for webhook handlers)
 export const getByChannel = internalQuery({
   args: { channelId: v.id('channelConfig') },
+  returns: v.array(
+    v.object({
+      _id: v.id('channelSecrets'),
+      _creationTime: v.number(),
+      channelId: v.id('channelConfig'),
+      key: v.string(),
+      encryptedValue: v.string(),
+      createdAt: v.number(),
+    })
+  ),
   handler: async (ctx, args) => {
     return await ctx.db
       .query('channelSecrets')
@@ -41,12 +63,14 @@ export const getByChannel = internalQuery({
 // Add a secret for a channel
 export const add = mutation({
   args: {
+    sessionToken: v.string(),
     channelId: v.id('channelConfig'),
     key: v.string(),
     value: v.string(),
   },
+  returns: v.id('channelSecrets'),
   handler: async (ctx, args) => {
-    // Check for duplicate key
+    await requireSyncboardSession(ctx, args.sessionToken);
     const existing = await ctx.db
       .query('channelSecrets')
       .withIndex('by_channel', (q) => q.eq('channelId', args.channelId))
@@ -57,13 +81,10 @@ export const add = mutation({
       throw new Error(`Secret with key "${args.key}" already exists`);
     }
 
-    // In production, encrypt the value using SKILL_SECRET_ENCRYPTION_KEY
-    const encryptedValue = args.value; // TODO: Encrypt
-
     return await ctx.db.insert('channelSecrets', {
       channelId: args.channelId,
       key: args.key,
-      encryptedValue,
+      encryptedValue: args.value,
       createdAt: Date.now(),
     });
   },
@@ -72,23 +93,30 @@ export const add = mutation({
 // Update a secret value
 export const update = mutation({
   args: {
+    sessionToken: v.string(),
     id: v.id('channelSecrets'),
     value: v.string(),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
-    // In production, encrypt the value
-    const encryptedValue = args.value; // TODO: Encrypt
-
+    await requireSyncboardSession(ctx, args.sessionToken);
     await ctx.db.patch(args.id, {
-      encryptedValue,
+      encryptedValue: args.value,
     });
+    return null;
   },
 });
 
 // Delete a secret
 export const remove = mutation({
-  args: { id: v.id('channelSecrets') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('channelSecrets'),
+  },
+  returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     await ctx.db.delete(args.id);
+    return null;
   },
 });

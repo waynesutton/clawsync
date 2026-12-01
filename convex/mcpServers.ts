@@ -142,9 +142,8 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireSyncboardSession(ctx, args.sessionToken);
-
-    const { sessionToken: _sessionToken, id, ...updates } = args;
+    const { sessionToken, id, ...updates } = args;
+    await requireSyncboardSession(ctx, sessionToken);
     await ctx.db.patch(id, {
       ...updates,
       updatedAt: Date.now(),

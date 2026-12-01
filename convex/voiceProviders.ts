@@ -1,55 +1,79 @@
-import { query, mutation } from './_generated/server';
+import { query, mutation, internalMutation } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Voice Providers Management
  *
  * Manages voice provider configurations for TTS and STT.
  * Supports ElevenLabs and NVIDIA Personaplex.
+ * All public functions require a valid SyncBoard session.
  */
+
+const voiceProviderValidator = v.object({
+  _id: v.id('voiceProviders'),
+  _creationTime: v.number(),
+  providerId: v.string(),
+  displayName: v.string(),
+  enabled: v.boolean(),
+  isDefault: v.boolean(),
+  config: v.string(),
+  apiKeyEnvVar: v.string(),
+  rateLimitPerMinute: v.number(),
+  maxSessionDurationSecs: v.number(),
+  supportsTTS: v.boolean(),
+  supportsSTT: v.boolean(),
+  supportsRealtime: v.boolean(),
+  updatedAt: v.number(),
+});
 
 // List all voice providers
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
-    return await ctx.db.query('voiceProviders').collect();
+  args: { sessionToken: v.string() },
+  returns: v.array(voiceProviderValidator),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return await ctx.db.query('voiceProviders').take(50);
   },
 });
 
 // Get a specific provider
 export const get = query({
-  args: { providerId: v.string() },
+  args: {
+    sessionToken: v.string(),
+    providerId: v.string(),
+  },
+  returns: v.union(voiceProviderValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db
-      .query('voiceProviders')
-      .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
-      .first();
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (
+      (await ctx.db
+        .query('voiceProviders')
+        .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
+        .first()) ?? null
+    );
   },
 });
 
 // Get the default provider
 export const getDefault = query({
-  args: {},
-  handler: async (ctx) => {
-    const defaultProvider = await ctx.db
-      .query('voiceProviders')
-      .filter((q) => q.eq(q.field('isDefault'), true))
-      .first();
-
-    if (!defaultProvider) {
-      return await ctx.db
-        .query('voiceProviders')
-        .filter((q) => q.eq(q.field('enabled'), true))
-        .first();
-    }
-
-    return defaultProvider;
+  args: { sessionToken: v.string() },
+  returns: v.union(voiceProviderValidator, v.null()),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const providers = await ctx.db.query('voiceProviders').take(50);
+    return (
+      providers.find((p) => p.isDefault) ??
+      providers.find((p) => p.enabled) ??
+      null
+    );
   },
 });
 
 // Create or update a voice provider
 export const upsert = mutation({
   args: {
+    sessionToken: v.string(),
     providerId: v.string(),
     displayName: v.string(),
     enabled: v.boolean(),
@@ -62,20 +86,21 @@ export const upsert = mutation({
     supportsSTT: v.optional(v.boolean()),
     supportsRealtime: v.optional(v.boolean()),
   },
+  returns: v.id('voiceProviders'),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const existing = await ctx.db
       .query('voiceProviders')
       .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
       .first();
 
-    // If setting as default, unset other defaults
     if (args.isDefault) {
-      const allProviders = await ctx.db.query('voiceProviders').collect();
-      for (const provider of allProviders) {
-        if (provider.isDefault) {
-          await ctx.db.patch(provider._id, { isDefault: false });
-        }
-      }
+      const allProviders = await ctx.db.query('voiceProviders').take(50);
+      await Promise.all(
+        allProviders
+          .filter((p) => p.isDefault)
+          .map((p) => ctx.db.patch(p._id, { isDefault: false }))
+      );
     }
 
     if (existing) {
@@ -86,7 +111,8 @@ export const upsert = mutation({
         config: args.config ?? existing.config,
         apiKeyEnvVar: args.apiKeyEnvVar,
         rateLimitPerMinute: args.rateLimitPerMinute ?? existing.rateLimitPerMinute,
-        maxSessionDurationSecs: args.maxSessionDurationSecs ?? existing.maxSessionDurationSecs,
+        maxSessionDurationSecs:
+          args.maxSessionDurationSecs ?? existing.maxSessionDurationSecs,
         supportsTTS: args.supportsTTS ?? existing.supportsTTS,
         supportsSTT: args.supportsSTT ?? existing.supportsSTT,
         supportsRealtime: args.supportsRealtime ?? existing.supportsRealtime,
@@ -115,10 +141,13 @@ export const upsert = mutation({
 // Enable/disable a provider
 export const setEnabled = mutation({
   args: {
+    sessionToken: v.string(),
     providerId: v.string(),
     enabled: v.boolean(),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const provider = await ctx.db
       .query('voiceProviders')
       .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
@@ -132,22 +161,26 @@ export const setEnabled = mutation({
       enabled: args.enabled,
       updatedAt: Date.now(),
     });
+    return null;
   },
 });
 
 // Set default provider
 export const setDefault = mutation({
-  args: { providerId: v.string() },
+  args: {
+    sessionToken: v.string(),
+    providerId: v.string(),
+  },
+  returns: v.null(),
   handler: async (ctx, args) => {
-    // Unset all defaults
-    const allProviders = await ctx.db.query('voiceProviders').collect();
-    for (const provider of allProviders) {
-      if (provider.isDefault) {
-        await ctx.db.patch(provider._id, { isDefault: false });
-      }
-    }
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const allProviders = await ctx.db.query('voiceProviders').take(50);
+    await Promise.all(
+      allProviders
+        .filter((p) => p.isDefault)
+        .map((p) => ctx.db.patch(p._id, { isDefault: false }))
+    );
 
-    // Set new default
     const provider = await ctx.db
       .query('voiceProviders')
       .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
@@ -161,13 +194,19 @@ export const setDefault = mutation({
       isDefault: true,
       updatedAt: Date.now(),
     });
+    return null;
   },
 });
 
 // Delete a provider
 export const remove = mutation({
-  args: { providerId: v.string() },
+  args: {
+    sessionToken: v.string(),
+    providerId: v.string(),
+  },
+  returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const provider = await ctx.db
       .query('voiceProviders')
       .withIndex('by_provider', (q) => q.eq('providerId', args.providerId))
@@ -178,12 +217,14 @@ export const remove = mutation({
     }
 
     await ctx.db.delete(provider._id);
+    return null;
   },
 });
 
-// Seed default providers
-export const seed = mutation({
+// Seed default providers (internal CLI only)
+export const seed = internalMutation({
   args: {},
+  returns: v.object({ seeded: v.number() }),
   handler: async (ctx) => {
     const providers = [
       {
@@ -192,7 +233,7 @@ export const seed = mutation({
         enabled: false,
         isDefault: true,
         config: JSON.stringify({
-          defaultVoiceId: 'EXAVITQu4vr4xnSDxMaL', // Rachel
+          defaultVoiceId: 'EXAVITQu4vr4xnSDxMaL',
           modelId: 'eleven_multilingual_v2',
           stability: 0.5,
           similarityBoost: 0.75,

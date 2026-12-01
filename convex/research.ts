@@ -5,19 +5,75 @@ import {
   internalQuery,
 } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Research Projects CRUD
  *
  * Manages research projects, findings, and external data sources.
+ * All public functions require a valid SyncBoard session.
  */
 
-// ============================================
-// Research Projects
-// ============================================
+const projectValidator = v.object({
+  _id: v.id('researchProjects'),
+  _creationTime: v.number(),
+  title: v.string(),
+  description: v.optional(v.string()),
+  researchType: v.union(
+    v.literal('competitive'),
+    v.literal('topic'),
+    v.literal('realtime'),
+    v.literal('api')
+  ),
+  status: v.union(
+    v.literal('draft'),
+    v.literal('running'),
+    v.literal('completed'),
+    v.literal('failed')
+  ),
+  config: v.optional(v.string()),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+});
+
+const findingValidator = v.object({
+  _id: v.id('researchFindings'),
+  _creationTime: v.number(),
+  projectId: v.id('researchProjects'),
+  source: v.string(),
+  sourceType: v.union(
+    v.literal('web'),
+    v.literal('twitter'),
+    v.literal('api'),
+    v.literal('scrape')
+  ),
+  title: v.optional(v.string()),
+  content: v.string(),
+  aiSummary: v.optional(v.string()),
+  relevanceScore: v.optional(v.number()),
+  metadata: v.optional(v.string()),
+  createdAt: v.number(),
+});
+
+const sourceValidator = v.object({
+  _id: v.id('researchSources'),
+  _creationTime: v.number(),
+  name: v.string(),
+  sourceType: v.union(
+    v.literal('api'),
+    v.literal('rss'),
+    v.literal('twitter_search'),
+    v.literal('website')
+  ),
+  config: v.string(),
+  enabled: v.boolean(),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+});
 
 export const createProject = mutation({
   args: {
+    sessionToken: v.string(),
     title: v.string(),
     description: v.optional(v.string()),
     researchType: v.union(
@@ -30,6 +86,7 @@ export const createProject = mutation({
   },
   returns: v.id('researchProjects'),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const now = Date.now();
     return await ctx.db.insert('researchProjects', {
       title: args.title,
@@ -45,6 +102,7 @@ export const createProject = mutation({
 
 export const updateProject = mutation({
   args: {
+    sessionToken: v.string(),
     id: v.id('researchProjects'),
     title: v.optional(v.string()),
     description: v.optional(v.string()),
@@ -60,7 +118,8 @@ export const updateProject = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { id, ...updates } = args;
+    const { sessionToken, id, ...updates } = args;
+    await requireSyncboardSession(ctx, sessionToken);
     const filtered: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(updates)) {
       if (val !== undefined) filtered[key] = val;
@@ -73,6 +132,7 @@ export const updateProject = mutation({
 
 export const listProjects = query({
   args: {
+    sessionToken: v.string(),
     status: v.optional(
       v.union(
         v.literal('draft'),
@@ -83,9 +143,10 @@ export const listProjects = query({
     ),
     limit: v.optional(v.number()),
   },
-  returns: v.any(),
+  returns: v.array(projectValidator),
   handler: async (ctx, args) => {
-    const take = Math.min(args.limit ?? 50, 100); // Cap at 100
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const take = Math.min(Math.max(args.limit ?? 50, 1), 100);
     if (args.status) {
       return await ctx.db
         .query('researchProjects')
@@ -102,18 +163,25 @@ export const listProjects = query({
 });
 
 export const getProject = query({
-  args: { id: v.id('researchProjects') },
-  returns: v.any(),
+  args: {
+    sessionToken: v.string(),
+    id: v.id('researchProjects'),
+  },
+  returns: v.union(projectValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db.get(args.id);
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (await ctx.db.get(args.id)) ?? null;
   },
 });
 
 export const deleteProject = mutation({
-  args: { id: v.id('researchProjects') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('researchProjects'),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
-    // Delete all findings for this project
+    await requireSyncboardSession(ctx, args.sessionToken);
     const findings = await ctx.db
       .query('researchFindings')
       .withIndex('by_project', (q) => q.eq('projectId', args.id))
@@ -146,10 +214,6 @@ export const setProjectStatus = internalMutation({
   },
 });
 
-// ============================================
-// Research Findings
-// ============================================
-
 export const addFinding = internalMutation({
   args: {
     projectId: v.id('researchProjects'),
@@ -177,25 +241,25 @@ export const addFinding = internalMutation({
 
 export const listFindings = query({
   args: {
+    sessionToken: v.string(),
     projectId: v.id('researchProjects'),
     limit: v.optional(v.number()),
   },
-  returns: v.any(),
+  returns: v.array(findingValidator),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const take = Math.min(Math.max(args.limit ?? 100, 1), 200);
     return await ctx.db
       .query('researchFindings')
       .withIndex('by_project', (q) => q.eq('projectId', args.projectId))
       .order('desc')
-      .take(Math.min(args.limit ?? 100, 200)); // Cap at 200
+      .take(take);
   },
 });
 
-// ============================================
-// Research Sources (external APIs)
-// ============================================
-
 export const addSource = mutation({
   args: {
+    sessionToken: v.string(),
     name: v.string(),
     sourceType: v.union(
       v.literal('api'),
@@ -207,6 +271,7 @@ export const addSource = mutation({
   },
   returns: v.id('researchSources'),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const now = Date.now();
     return await ctx.db.insert('researchSources', {
       name: args.name,
@@ -220,17 +285,22 @@ export const addSource = mutation({
 });
 
 export const listSources = query({
-  args: {},
-  returns: v.any(),
-  handler: async (ctx) => {
-    return await ctx.db.query('researchSources').collect();
+  args: { sessionToken: v.string() },
+  returns: v.array(sourceValidator),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return await ctx.db.query('researchSources').take(100);
   },
 });
 
 export const removeSource = mutation({
-  args: { id: v.id('researchSources') },
+  args: {
+    sessionToken: v.string(),
+    id: v.id('researchSources'),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     await ctx.db.delete(args.id);
     return null;
   },
@@ -239,8 +309,8 @@ export const removeSource = mutation({
 // Internal: get project by ID for actions
 export const getProjectInternal = internalQuery({
   args: { id: v.id('researchProjects') },
-  returns: v.any(),
+  returns: v.union(projectValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db.get(args.id);
+    return (await ctx.db.get(args.id)) ?? null;
   },
 });

@@ -4,6 +4,16 @@ All notable changes to ClawSync are documented here.
 
 ## [Unreleased]
 
+### Security
+- Enforced server-side SyncBoard session verification (`requireSyncboardSession` and `requireSyncboardAction`) on every admin query, mutation, and action across all 31 Convex modules
+- Made SyncBoard authentication fail closed when `SYNCBOARD_PASSWORD_HASH` is unset and rejected the legacy `no-auth-required` token on server and client
+- Added 24-hour `expiresAt` expiration to `syncSessions`, constant-time hash comparison (`constantTimeEqual`), and rate limiting on login, setup, uploads, and paid external actions
+- Converted `convex/syncSessions.ts`, `convex/channelUsers.ts`, all database seeders, and one-time migrations to internal Convex functions
+- Split trimmed public queries (`agentConfig:getPublicConfig`, `agents:listPublic`, `activityLog:listPublic`, `xTwitter:getLandingTweets`) so soul documents, system prompts, and allowlists stay behind SyncBoard auth
+- Added 10 MB size limits and content-type allowlists (blocking SVG/HTML/JS uploads) on `media` and `r2Storage`, plus HTTPS/non-private-IP SSRF checks on `skillsMarketplaceActions:syncSource`
+- Moved SyncBoard client session tokens from `localStorage` to `sessionStorage` via `useSyncboardToken` with automatic redirect to `/syncboard/login` on `UNAUTHORIZED`
+- Added Content-Security-Policy meta tag to `index.html`, `SECURITY.md`, top README security notice, and Vitest unit tests in `tests/syncboard.test.ts`
+
 ### Added
 - Multi-agent system: create, configure, and run multiple agents simultaneously
 - Per-agent skill and MCP server assignments with `agentAssignments.ts`

@@ -21,7 +21,11 @@ export function SyncBoardApi() {
 
   const usageSummary = useQuery(
     api.apiUsage.getSummary,
-    selectedKeyId ? { apiKeyId: selectedKeyId } : { days: 7 }
+    hasToken
+      ? selectedKeyId
+        ? { sessionToken: token, apiKeyId: selectedKeyId }
+        : { sessionToken: token, days: 7 }
+      : 'skip'
   );
 
   const handleCreateKey = async () => {

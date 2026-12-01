@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { HandWaving, Check } from '@phosphor-icons/react';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 type Step = 'welcome' | 'name' | 'soul' | 'model' | 'preview' | 'complete';
 
@@ -51,6 +52,7 @@ const MODEL_OPTIONS = [
 
 export function SetupWizard() {
   const navigate = useNavigate();
+  const { token, handleAuthError } = useSyncboardToken();
   const completeSetup = useMutation(api.setup.complete);
 
   const [step, setStep] = useState<Step>('welcome');
@@ -61,11 +63,17 @@ export function SetupWizard() {
   const [error, setError] = useState<string | null>(null);
 
   const handleComplete = async () => {
+    if (!token) {
+      setError('Sign in to SyncBoard first to authorize initial setup.');
+      return;
+    }
+
     setIsSubmitting(true);
     setError(null);
 
     try {
       await completeSetup({
+        sessionToken: token,
         name: agentName,
         soulDocument,
         model: selectedModel.id,
@@ -79,6 +87,10 @@ export function SetupWizard() {
         navigate('/chat');
       }, 2000);
     } catch (err) {
+      if (handleAuthError(err)) {
+        navigate('/syncboard/login');
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Setup failed. Please try again.');
       setIsSubmitting(false);
     }
@@ -236,6 +248,12 @@ export function SetupWizard() {
                 <span className="preview-value">{soulDocument.split('\n').length} lines</span>
               </div>
             </div>
+            {!token && (
+              <div className="env-reminder">
+                <strong>Admin sign-in required:</strong>{' '}
+                <Link to="/syncboard/login">Sign in to SyncBoard</Link> before completing initial setup.
+              </div>
+            )}
             {error && <div className="error-message">{error}</div>}
             <div className="step-actions">
               <button className="btn btn-ghost" onClick={() => setStep('model')} disabled={isSubmitting}>
@@ -244,7 +262,7 @@ export function SetupWizard() {
               <button
                 className="btn btn-primary"
                 onClick={handleComplete}
-                disabled={isSubmitting}
+                disabled={isSubmitting || !token}
               >
                 {isSubmitting ? 'Setting up...' : 'Complete Setup'}
               </button>

@@ -1,81 +1,67 @@
 import { query, mutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Soul Documents CRUD
  *
  * Shared soul documents that multiple agents can reference.
- * One soul can be used by many agents (many-to-one relationship).
+ * All public functions require a valid SyncBoard session.
  */
+
+const soulValidator = v.object({
+  _id: v.id('souls'),
+  _creationTime: v.number(),
+  name: v.string(),
+  document: v.string(),
+  systemPrompt: v.optional(v.string()),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+});
 
 // List all souls
 export const list = query({
-  args: {},
-  returns: v.array(
-    v.object({
-      _id: v.id('souls'),
-      _creationTime: v.number(),
-      name: v.string(),
-      document: v.string(),
-      systemPrompt: v.optional(v.string()),
-      createdAt: v.number(),
-      updatedAt: v.number(),
-    })
-  ),
-  handler: async (ctx) => {
-    return await ctx.db.query('souls').order('desc').collect();
+  args: { sessionToken: v.string() },
+  returns: v.array(soulValidator),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return await ctx.db.query('souls').order('desc').take(100);
   },
 });
 
 // Get a single soul by ID
 export const get = query({
-  args: { soulId: v.id('souls') },
-  returns: v.union(
-    v.object({
-      _id: v.id('souls'),
-      _creationTime: v.number(),
-      name: v.string(),
-      document: v.string(),
-      systemPrompt: v.optional(v.string()),
-      createdAt: v.number(),
-      updatedAt: v.number(),
-    }),
-    v.null()
-  ),
+  args: {
+    sessionToken: v.string(),
+    soulId: v.id('souls'),
+  },
+  returns: v.union(soulValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db.get(args.soulId);
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (await ctx.db.get(args.soulId)) ?? null;
   },
 });
 
 // Internal: get soul for backend use (actions)
 export const getInternal = internalQuery({
   args: { soulId: v.id('souls') },
-  returns: v.union(
-    v.object({
-      _id: v.id('souls'),
-      _creationTime: v.number(),
-      name: v.string(),
-      document: v.string(),
-      systemPrompt: v.optional(v.string()),
-      createdAt: v.number(),
-      updatedAt: v.number(),
-    }),
-    v.null()
-  ),
+  returns: v.union(soulValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db.get(args.soulId);
+    return (await ctx.db.get(args.soulId)) ?? null;
   },
 });
 
 // Create a new soul document
 export const create = mutation({
   args: {
+    sessionToken: v.string(),
     name: v.string(),
     document: v.string(),
     systemPrompt: v.optional(v.string()),
   },
   returns: v.id('souls'),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     const now = Date.now();
     return await ctx.db.insert('souls', {
       name: args.name,
@@ -90,6 +76,7 @@ export const create = mutation({
 // Update a soul document
 export const update = mutation({
   args: {
+    sessionToken: v.string(),
     soulId: v.id('souls'),
     name: v.optional(v.string()),
     document: v.optional(v.string()),
@@ -97,7 +84,8 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { soulId, ...fields } = args;
+    const { sessionToken, soulId, ...fields } = args;
+    await requireSyncboardSession(ctx, sessionToken);
     const patch: Record<string, unknown> = { updatedAt: Date.now() };
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined) {
@@ -111,11 +99,14 @@ export const update = mutation({
 
 // Delete a soul (fails if agents still reference it)
 export const remove = mutation({
-  args: { soulId: v.id('souls') },
+  args: {
+    sessionToken: v.string(),
+    soulId: v.id('souls'),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
-    // Check if any agents reference this soul
-    const agents = await ctx.db.query('agents').collect();
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const agents = await ctx.db.query('agents').take(200);
     const referenced = agents.filter((a) => a.soulId === args.soulId);
     if (referenced.length > 0) {
       throw new Error(
@@ -129,7 +120,10 @@ export const remove = mutation({
 
 // List agents using a given soul
 export const getAgents = query({
-  args: { soulId: v.id('souls') },
+  args: {
+    sessionToken: v.string(),
+    soulId: v.id('souls'),
+  },
   returns: v.array(
     v.object({
       _id: v.id('agents'),
@@ -137,7 +131,8 @@ export const getAgents = query({
     })
   ),
   handler: async (ctx, args) => {
-    const agents = await ctx.db.query('agents').collect();
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const agents = await ctx.db.query('agents').take(200);
     return agents
       .filter((a) => a.soulId === args.soulId)
       .map((a) => ({ _id: a._id, name: a.name }));

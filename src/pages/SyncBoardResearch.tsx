@@ -11,8 +11,8 @@ import { useSyncboardToken } from '../hooks/useSyncboardToken';
  * Create and manage research projects: competitive, topic, real-time (X), or API.
  */
 export function SyncBoardResearch() {
-  const { token, handleAuthError } = useSyncboardToken();
-  const projects = useQuery(api.research.listProjects, {});
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const projects = useQuery(api.research.listProjects, hasToken ? { sessionToken: token } : 'skip');
   const [showNew, setShowNew] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -27,22 +27,27 @@ export function SyncBoardResearch() {
 
   const findings = useQuery(
     api.research.listFindings,
-    selectedProject ? { projectId: selectedProject } : 'skip'
+    hasToken && selectedProject ? { sessionToken: token, projectId: selectedProject } : 'skip'
   );
 
   const handleCreate = async () => {
-    if (!title) return;
-    const id = await createProject({
-      title,
-      description: description || undefined,
-      researchType,
-      config: configInput || undefined,
-    });
-    setShowNew(false);
-    setTitle('');
-    setDescription('');
-    setConfigInput('');
-    setSelectedProject(id);
+    if (!title || !token) return;
+    try {
+      const id = await createProject({
+        sessionToken: token,
+        title,
+        description: description || undefined,
+        researchType,
+        config: configInput || undefined,
+      });
+      setShowNew(false);
+      setTitle('');
+      setDescription('');
+      setConfigInput('');
+      setSelectedProject(id);
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   const handleRun = async (projectId: Id<'researchProjects'>, type: string) => {
@@ -150,7 +155,7 @@ export function SyncBoardResearch() {
                       Run
                     </button>
                   )}
-                  <button className="btn btn-ghost btn-sm" style={{ padding: 'var(--space-1) var(--space-3)', fontSize: 'var(--text-xs)' }} onClick={(e) => { e.stopPropagation(); deleteProject({ id: project._id }); }}>
+                  <button className="btn btn-ghost btn-sm" style={{ padding: 'var(--space-1) var(--space-3)', fontSize: 'var(--text-xs)' }} onClick={(e) => { e.stopPropagation(); if (token) deleteProject({ sessionToken: token, id: project._id }); }}>
                     Delete
                   </button>
                 </div>

@@ -4,10 +4,12 @@ import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
 import { ClipboardText, Link as LinkIcon } from '@phosphor-icons/react';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 export function SyncBoardSkillNew() {
   const navigate = useNavigate();
-  const templates = useQuery(api.skillTemplates.list);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const templates = useQuery(api.skillTemplates.list, hasToken ? { sessionToken: token } : 'skip');
   const createSkill = useMutation(api.skillRegistry.create);
 
   const [skillType, setSkillType] = useState<'template' | 'webhook'>('template');
@@ -53,6 +55,7 @@ export function SyncBoardSkillNew() {
       }
 
       await createSkill({
+        sessionToken: token,
         name,
         description: finalDescription,
         skillType,
@@ -62,6 +65,7 @@ export function SyncBoardSkillNew() {
 
       navigate('/syncboard/skills');
     } catch (err) {
+      if (handleAuthError(err)) return;
       setError(err instanceof Error ? err.message : 'Failed to create skill');
     } finally {
       setIsCreating(false);

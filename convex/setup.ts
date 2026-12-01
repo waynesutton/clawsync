@@ -1,14 +1,16 @@
-import { mutation, query } from './_generated/server';
+import { mutation, query, internalMutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Setup Functions
  *
  * Handles first-run setup wizard for new ClawSync installations.
- * Creates initial agentConfig and seeds required data.
+ * Setup completion requires a valid SyncBoard session so an unauthenticated
+ * caller cannot hijack a fresh deployment before the owner completes setup.
  */
 
-// Check if setup is needed (no agentConfig exists)
+// sec-check: public — returns boolean only to route fresh deployments to /setup
 export const isRequired = query({
   args: {},
   returns: v.boolean(),
@@ -18,9 +20,10 @@ export const isRequired = query({
   },
 });
 
-// Complete the setup wizard
+// Complete the setup wizard (SyncBoard admin session required)
 export const complete = mutation({
   args: {
+    sessionToken: v.string(),
     name: v.string(),
     soulDocument: v.string(),
     model: v.string(),
@@ -28,7 +31,8 @@ export const complete = mutation({
   },
   returns: v.object({ success: v.boolean() }),
   handler: async (ctx, args) => {
-    // Check if already set up
+    await requireSyncboardSession(ctx, args.sessionToken);
+
     const existing = await ctx.db.query('agentConfig').first();
     if (existing) {
       throw new Error('Setup already completed');
@@ -36,7 +40,6 @@ export const complete = mutation({
 
     const now = Date.now();
 
-    // Create agent config
     await ctx.db.insert('agentConfig', {
       name: args.name,
       soulDocument: args.soulDocument,
@@ -57,7 +60,6 @@ export const complete = mutation({
       updatedAt: now,
     });
 
-    // Seed model providers
     const providers = [
       {
         providerId: 'anthropic',
@@ -107,7 +109,6 @@ export const complete = mutation({
       }
     }
 
-    // Seed rate limit configs
     const rateLimits = [
       { scope: 'publicChat', maxRequests: 10, windowMs: 60000 },
       { scope: 'channelUser', maxRequests: 20, windowMs: 60000 },
@@ -129,7 +130,6 @@ export const complete = mutation({
       }
     }
 
-    // Seed default skill templates
     const templates = [
       {
         templateId: 'calculator',
@@ -184,7 +184,6 @@ export const complete = mutation({
       }
     }
 
-    // Create default soul from the soul document
     const soulId = await ctx.db.insert('souls', {
       name: 'Default Soul',
       document: args.soulDocument,
@@ -193,7 +192,6 @@ export const complete = mutation({
       updatedAt: now,
     });
 
-    // Create default agent in the multi-agent system
     await ctx.db.insert('agents', {
       name: args.name,
       soulId,
@@ -207,7 +205,6 @@ export const complete = mutation({
       updatedAt: now,
     });
 
-    // Log setup completion
     await ctx.db.insert('activityLog', {
       actionType: 'setup_complete',
       summary: `Initial setup completed for "${args.name}"`,
@@ -219,8 +216,8 @@ export const complete = mutation({
   },
 });
 
-// Check if multi-agent migration is needed (agents table empty but agentConfig exists)
-export const needsMigration = query({
+// Check if multi-agent migration is needed (internal CLI only)
+export const needsMigration = internalQuery({
   args: {},
   returns: v.boolean(),
   handler: async (ctx) => {
@@ -231,22 +228,19 @@ export const needsMigration = query({
   },
 });
 
-// Trigger migration from legacy agentConfig to multi-agent system
-export const migrateToMultiAgent = mutation({
+// Trigger migration from legacy agentConfig to multi-agent system (internal CLI only)
+export const migrateToMultiAgent = internalMutation({
   args: {},
   returns: v.object({ success: v.boolean(), agentId: v.optional(v.id('agents')) }),
   handler: async (ctx) => {
-    // Check if agents table already has entries
     const existing = await ctx.db.query('agents').first();
     if (existing) return { success: true, agentId: existing._id };
 
-    // Load legacy agentConfig
     const config = await ctx.db.query('agentConfig').first();
     if (!config) return { success: false };
 
     const now = Date.now();
 
-    // Create soul from config
     const soulId = await ctx.db.insert('souls', {
       name: 'Default Soul',
       document: config.soulDocument,
@@ -255,7 +249,6 @@ export const migrateToMultiAgent = mutation({
       updatedAt: now,
     });
 
-    // Create default agent
     const agentId = await ctx.db.insert('agents', {
       name: config.name,
       soulId,
@@ -271,7 +264,6 @@ export const migrateToMultiAgent = mutation({
       updatedAt: now,
     });
 
-    // Assign all active+approved skills to the default agent
     const skills = await ctx.db
       .query('skillRegistry')
       .withIndex('by_status', (q) => q.eq('status', 'active'))
@@ -288,7 +280,6 @@ export const migrateToMultiAgent = mutation({
         )
     );
 
-    // Assign all enabled+approved MCP servers
     const mcpServers = await ctx.db.query('mcpServers').collect();
     await Promise.all(
       mcpServers

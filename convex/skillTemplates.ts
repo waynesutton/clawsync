@@ -1,26 +1,47 @@
-import { query, mutation, internalQuery } from './_generated/server';
+import { query, internalMutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Skill Templates
  *
  * Pre-built skill templates that users can configure without writing code.
- * Each template has a configSchema (what the user fills in) and an inputSchema
- * (what the agent provides at runtime).
+ * All public queries require a valid SyncBoard session; seed is internal.
  */
 
-// Get all templates
+const templateValidator = v.object({
+  _id: v.id('skillTemplates'),
+  _creationTime: v.number(),
+  templateId: v.string(),
+  name: v.string(),
+  description: v.string(),
+  category: v.string(),
+  configSchema: v.string(),
+  inputSchema: v.string(),
+  outputDescription: v.string(),
+  supportsImages: v.boolean(),
+  version: v.string(),
+});
+
+// Get all templates (SyncBoard admin only)
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { sessionToken: v.string() },
+  returns: v.array(templateValidator),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     return await ctx.db.query('skillTemplates').take(100);
   },
 });
 
-// Get templates by category
+// Get templates by category (SyncBoard admin only)
 export const listByCategory = query({
-  args: { category: v.string() },
+  args: {
+    sessionToken: v.string(),
+    category: v.string(),
+  },
+  returns: v.array(templateValidator),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     return await ctx.db
       .query('skillTemplates')
       .withIndex('by_category', (q) => q.eq('category', args.category))
@@ -28,31 +49,42 @@ export const listByCategory = query({
   },
 });
 
-// Get template by ID
+// Get template by ID (SyncBoard admin only)
 export const getById = query({
-  args: { templateId: v.string() },
+  args: {
+    sessionToken: v.string(),
+    templateId: v.string(),
+  },
+  returns: v.union(templateValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db
-      .query('skillTemplates')
-      .withIndex('by_templateId', (q) => q.eq('templateId', args.templateId))
-      .first();
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (
+      (await ctx.db
+        .query('skillTemplates')
+        .withIndex('by_templateId', (q) => q.eq('templateId', args.templateId))
+        .first()) ?? null
+    );
   },
 });
 
 // Get template by ID (internal - for MCP/tool execution)
 export const getByTemplateId = internalQuery({
   args: { templateId: v.string() },
+  returns: v.union(templateValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db
-      .query('skillTemplates')
-      .withIndex('by_templateId', (q) => q.eq('templateId', args.templateId))
-      .first();
+    return (
+      (await ctx.db
+        .query('skillTemplates')
+        .withIndex('by_templateId', (q) => q.eq('templateId', args.templateId))
+        .first()) ?? null
+    );
   },
 });
 
-// Seed default templates
-export const seed = mutation({
+// Seed default templates (internal CLI only)
+export const seed = internalMutation({
   args: {},
+  returns: v.object({ seeded: v.number() }),
   handler: async (ctx) => {
     const templates = [
       {

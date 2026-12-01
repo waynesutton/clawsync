@@ -3,19 +3,29 @@ import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
 import { Id } from '../../convex/_generated/dataModel';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 export function SyncBoardSkillDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
 
-  const skill = useQuery(api.skillRegistry.get, { id: id as Id<'skillRegistry'> });
-  const invocations = useQuery(api.skillInvocations.listBySkill, {
-    skillName: skill?.name ?? '',
-    limit: 20,
-  });
-  const summary = useQuery(api.skillSummary.getBySkill, {
-    skillName: skill?.name ?? '',
-  });
+  const skill = useQuery(
+    api.skillRegistry.get,
+    hasToken && id ? { sessionToken: token, id: id as Id<'skillRegistry'> } : 'skip'
+  );
+  const invocations = useQuery(
+    api.skillInvocations.listBySkill,
+    hasToken && skill?.name
+      ? { sessionToken: token, skillName: skill.name, limit: 20 }
+      : 'skip'
+  );
+  const summary = useQuery(
+    api.skillSummary.getBySkill,
+    hasToken && skill?.name
+      ? { sessionToken: token, skillName: skill.name }
+      : 'skip'
+  );
 
   const approveSkill = useMutation(api.skillRegistry.approve);
   const updateSkill = useMutation(api.skillRegistry.update);
@@ -30,16 +40,27 @@ export function SyncBoardSkillDetail() {
   }
 
   const handleToggleStatus = async () => {
-    await updateSkill({
-      id: skill._id,
-      status: skill.status === 'active' ? 'inactive' : 'active',
-    });
+    if (!token) return;
+    try {
+      await updateSkill({
+        sessionToken: token,
+        id: skill._id,
+        status: skill.status === 'active' ? 'inactive' : 'active',
+      });
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   const handleDelete = async () => {
+    if (!token) return;
     if (confirm('Are you sure you want to delete this skill?')) {
-      await deleteSkill({ id: skill._id });
-      navigate('/syncboard/skills');
+      try {
+        await deleteSkill({ sessionToken: token, id: skill._id });
+        navigate('/syncboard/skills');
+      } catch (err) {
+        handleAuthError(err);
+      }
     }
   };
 
@@ -61,7 +82,7 @@ export function SyncBoardSkillDetail() {
             {!skill.approved && (
               <button
                 className="btn btn-primary"
-                onClick={() => approveSkill({ id: skill._id })}
+                onClick={() => token && approveSkill({ sessionToken: token, id: skill._id })}
               >
                 Approve
               </button>

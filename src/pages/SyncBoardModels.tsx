@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 const PROVIDERS = [
   { id: 'anthropic', name: 'Anthropic', models: ['claude-sonnet-4-20250514', 'claude-opus-4-20250514', 'claude-3-5-sonnet-20241022'] },
@@ -11,7 +12,8 @@ const PROVIDERS = [
 ];
 
 export function SyncBoardModels() {
-  const config = useQuery(api.agentConfig.get);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const config = useQuery(api.agentConfig.get, hasToken ? { sessionToken: token } : 'skip');
   const updateConfig = useMutation(api.agentConfig.update);
 
   const [provider, setProvider] = useState('anthropic');
@@ -33,15 +35,18 @@ export function SyncBoardModels() {
   const fallbackProviderObj = PROVIDERS.find((p) => p.id === fallbackProvider);
 
   const handleSave = async () => {
+    if (!token) return;
     setIsSaving(true);
     try {
       await updateConfig({
+        sessionToken: token,
         modelProvider: provider,
         model,
         fallbackProvider: fallbackProvider || undefined,
         fallbackModel: fallbackModel || undefined,
       });
     } catch (error) {
+      if (handleAuthError(error)) return;
       console.error('Save error:', error);
     } finally {
       setIsSaving(false);

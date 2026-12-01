@@ -1,29 +1,51 @@
 import { query, internalMutation } from './_generated/server';
 import { v } from 'convex/values';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * Skill Invocation Summary
  *
  * Cold table pattern: Dashboard reads come from here, not from
- * the hot skillInvocationLog table. A cron job aggregates data
- * from the log into this summary table.
+ * the hot skillInvocationLog table.
+ * All public queries require a valid SyncBoard session.
  */
 
-// Get summary for a specific skill
+const summaryDocValidator = v.object({
+  _id: v.id('skillInvocationSummary'),
+  _creationTime: v.number(),
+  skillName: v.string(),
+  totalInvocations: v.number(),
+  successCount: v.number(),
+  failureCount: v.number(),
+  avgDurationMs: v.number(),
+  lastInvokedAt: v.number(),
+  updatedAt: v.number(),
+});
+
+// Get summary for a specific skill (SyncBoard admin only)
 export const getBySkill = query({
-  args: { skillName: v.string() },
+  args: {
+    sessionToken: v.string(),
+    skillName: v.string(),
+  },
+  returns: v.union(summaryDocValidator, v.null()),
   handler: async (ctx, args) => {
-    return await ctx.db
-      .query('skillInvocationSummary')
-      .withIndex('by_skill', (q) => q.eq('skillName', args.skillName))
-      .first();
+    await requireSyncboardSession(ctx, args.sessionToken);
+    return (
+      (await ctx.db
+        .query('skillInvocationSummary')
+        .withIndex('by_skill', (q) => q.eq('skillName', args.skillName))
+        .first()) ?? null
+    );
   },
 });
 
-// Get all summaries (for dashboard)
+// Get all summaries (SyncBoard admin only)
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { sessionToken: v.string() },
+  returns: v.array(summaryDocValidator),
+  handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
     return await ctx.db
       .query('skillInvocationSummary')
       .order('desc')
@@ -34,22 +56,24 @@ export const list = query({
 // Aggregate summaries from invocation log (called by cron)
 export const aggregate = internalMutation({
   args: {},
+  returns: v.object({ processed: v.number() }),
   handler: async (ctx) => {
-    // Get all unique skill names from recent logs
     const recentLogs = await ctx.db
       .query('skillInvocationLog')
       .withIndex('by_timestamp')
       .order('desc')
       .take(1000);
 
-    // Group by skill name
-    const skillStats: Record<string, {
-      total: number;
-      success: number;
-      failure: number;
-      totalDuration: number;
-      lastInvokedAt: number;
-    }> = {};
+    const skillStats: Record<
+      string,
+      {
+        total: number;
+        success: number;
+        failure: number;
+        totalDuration: number;
+        lastInvokedAt: number;
+      }
+    > = {};
 
     for (const log of recentLogs) {
       if (!skillStats[log.skillName]) {
@@ -73,7 +97,6 @@ export const aggregate = internalMutation({
       stats.lastInvokedAt = Math.max(stats.lastInvokedAt, log.timestamp);
     }
 
-    // Update or create summary records
     for (const [skillName, stats] of Object.entries(skillStats)) {
       const existing = await ctx.db
         .query('skillInvocationSummary')

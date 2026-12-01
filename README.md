@@ -13,6 +13,17 @@ Deploy an open source personal AI agent with chat UI, skills system, MCP support
   <em>Inspired by <a href="https://openclaw.ai/">OpenClaw.ai</a></em>
 </p>
 
+## Security notice
+
+SyncBoard now verifies a server-side session token on every admin query, mutation, and action, and fails closed when `SYNCBOARD_PASSWORD_HASH` is not set.
+
+If you deployed ClawSync before this update:
+1. Pull the latest version and redeploy (`npx convex deploy`).
+2. Set `SYNCBOARD_PASSWORD_HASH` in Convex Dashboard > Settings > Environment Variables (`printf '%s' 'your-strong-password' | shasum -a 256 | awk '{print $1}'`).
+3. Rotate any API keys, model keys, X/Twitter tokens, or channel secrets you previously configured in that deployment.
+
+See [SECURITY.md](SECURITY.md) for the full auth model and list of public surfaces.
+
 ## Features
 
 - **Multi-Agent System** - Run multiple agents simultaneously, each with independent config, skills, MCP servers, and memory

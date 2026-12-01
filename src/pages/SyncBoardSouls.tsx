@@ -11,6 +11,7 @@ import {
   X,
   Robot,
 } from '@phosphor-icons/react';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoardSouls
@@ -20,7 +21,8 @@ import {
  */
 
 export function SyncBoardSouls() {
-  const souls = useQuery(api.souls.list);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const souls = useQuery(api.souls.list, hasToken ? { sessionToken: token } : 'skip');
   const createSoul = useMutation(api.souls.create);
   const updateSoul = useMutation(api.souls.update);
   const removeSoul = useMutation(api.souls.remove);
@@ -32,31 +34,42 @@ export function SyncBoardSouls() {
   const [systemPrompt, setSystemPrompt] = useState('');
 
   const handleCreate = async () => {
-    if (!name.trim() || !document.trim()) return;
-    await createSoul({
-      name: name.trim(),
-      document: document.trim(),
-      systemPrompt: systemPrompt.trim() || undefined,
-    });
-    resetForm();
+    if (!name.trim() || !document.trim() || !token) return;
+    try {
+      await createSoul({
+        sessionToken: token,
+        name: name.trim(),
+        document: document.trim(),
+        systemPrompt: systemPrompt.trim() || undefined,
+      });
+      resetForm();
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   const handleUpdate = async () => {
-    if (!editingId || !name.trim()) return;
-    await updateSoul({
-      soulId: editingId,
-      name: name.trim(),
-      document: document.trim(),
-      systemPrompt: systemPrompt.trim() || undefined,
-    });
-    resetForm();
+    if (!editingId || !name.trim() || !token) return;
+    try {
+      await updateSoul({
+        sessionToken: token,
+        soulId: editingId,
+        name: name.trim(),
+        document: document.trim(),
+        systemPrompt: systemPrompt.trim() || undefined,
+      });
+      resetForm();
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   const handleDelete = async (soulId: Id<'souls'>) => {
+    if (!token) return;
     try {
-      await removeSoul({ soulId });
+      await removeSoul({ sessionToken: token, soulId });
     } catch (error) {
-      // Soul is still referenced by agents
+      if (handleAuthError(error)) return;
       alert(error instanceof Error ? error.message : 'Cannot delete soul');
     }
   };
@@ -291,7 +304,11 @@ function SoulItem({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const agents = useQuery(api.souls.getAgents, { soulId: soul._id });
+  const { token, hasToken } = useSyncboardToken();
+  const agents = useQuery(
+    api.souls.getAgents,
+    hasToken ? { sessionToken: token, soulId: soul._id } : 'skip'
+  );
 
   return (
     <div

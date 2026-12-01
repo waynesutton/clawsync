@@ -2,11 +2,13 @@ import { useState, useEffect } from 'react';
 import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 export function SyncBoardConfig() {
-  const config = useQuery(api.agentConfig.get);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const config = useQuery(api.agentConfig.get, hasToken ? { sessionToken: token } : 'skip');
   const updateConfig = useMutation(api.agentConfig.update);
-  const rateLimits = useQuery(api.rateLimits.list);
+  const rateLimits = useQuery(api.rateLimits.list, hasToken ? { sessionToken: token } : 'skip');
 
   const [agentName, setAgentName] = useState('');
   const [uiConfig, setUiConfig] = useState({
@@ -37,14 +39,17 @@ export function SyncBoardConfig() {
   }, [config]);
 
   const handleSave = async () => {
+    if (!token) return;
     setIsSaving(true);
     try {
       await updateConfig({
+        sessionToken: token,
         name: agentName,
         uiConfig: JSON.stringify(uiConfig),
         domainAllowlist,
       });
     } catch (error) {
+      if (handleAuthError(error)) return;
       console.error('Save error:', error);
     } finally {
       setIsSaving(false);

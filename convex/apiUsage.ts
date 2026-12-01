@@ -1,12 +1,67 @@
 import { query, internalMutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
+import { Id } from './_generated/dataModel';
+import { requireSyncboardSession } from './lib/syncboard';
 
 /**
  * API Usage Tracking
  *
- * Token usage dashboard inspired by OpenClaw v2026.2.6.
  * Tracks all API calls, token usage, and provides analytics.
+ * All public queries require a valid SyncBoard session.
  */
+
+const usageDocValidator = v.object({
+  _id: v.id('apiUsage'),
+  _creationTime: v.number(),
+  apiKeyId: v.id('apiKeys'),
+  endpoint: v.string(),
+  method: v.string(),
+  statusCode: v.number(),
+  tokensUsed: v.optional(v.number()),
+  inputTokens: v.optional(v.number()),
+  outputTokens: v.optional(v.number()),
+  durationMs: v.number(),
+  requestSize: v.optional(v.number()),
+  responseSize: v.optional(v.number()),
+  userAgent: v.optional(v.string()),
+  ipAddress: v.optional(v.string()),
+  timestamp: v.number(),
+});
+
+const summaryValidator = v.object({
+  totalRequests: v.number(),
+  successfulRequests: v.number(),
+  failedRequests: v.number(),
+  totalTokens: v.number(),
+  totalInputTokens: v.number(),
+  totalOutputTokens: v.number(),
+  avgDurationMs: v.number(),
+  byEndpoint: v.record(v.string(), v.number()),
+  byDay: v.record(
+    v.string(),
+    v.object({ requests: v.number(), tokens: v.number() })
+  ),
+  period: v.object({
+    days: v.number(),
+    from: v.number(),
+    to: v.number(),
+  }),
+});
+
+const dailySummaryValidator = v.object({
+  _id: v.id('apiUsageSummary'),
+  _creationTime: v.number(),
+  apiKeyId: v.id('apiKeys'),
+  date: v.string(),
+  totalRequests: v.number(),
+  successfulRequests: v.number(),
+  failedRequests: v.number(),
+  totalTokens: v.number(),
+  totalInputTokens: v.number(),
+  totalOutputTokens: v.number(),
+  avgDurationMs: v.number(),
+  updatedAt: v.number(),
+});
 
 // Log API usage (internal)
 export const log = internalMutation({
@@ -24,98 +79,112 @@ export const log = internalMutation({
     userAgent: v.optional(v.string()),
     ipAddress: v.optional(v.string()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
     await ctx.db.insert('apiUsage', {
       ...args,
       timestamp: Date.now(),
     });
+    return null;
   },
 });
 
-// Get usage for an API key (paginated)
+// Get usage for an API key (SyncBoard admin only)
 export const listByKey = query({
   args: {
+    sessionToken: v.string(),
     apiKeyId: v.id('apiKeys'),
     limit: v.optional(v.number()),
   },
+  returns: v.array(usageDocValidator),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const take = Math.min(Math.max(args.limit ?? 100, 1), 200);
     return await ctx.db
       .query('apiUsage')
       .withIndex('by_apiKey', (q) => q.eq('apiKeyId', args.apiKeyId))
       .order('desc')
-      .take(args.limit ?? 100);
+      .take(take);
   },
 });
 
-// Get recent usage across all keys
+// Get recent usage across all keys (SyncBoard admin only)
 export const listRecent = query({
   args: {
+    sessionToken: v.string(),
     limit: v.optional(v.number()),
   },
+  returns: v.array(usageDocValidator),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const take = Math.min(Math.max(args.limit ?? 100, 1), 200);
     return await ctx.db
       .query('apiUsage')
       .withIndex('by_timestamp')
       .order('desc')
-      .take(args.limit ?? 100);
+      .take(take);
   },
 });
 
-// Get usage by endpoint
+// Get usage by endpoint (SyncBoard admin only)
 export const listByEndpoint = query({
   args: {
+    sessionToken: v.string(),
     endpoint: v.string(),
     limit: v.optional(v.number()),
   },
+  returns: v.array(usageDocValidator),
   handler: async (ctx, args) => {
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const take = Math.min(Math.max(args.limit ?? 100, 1), 200);
     return await ctx.db
       .query('apiUsage')
       .withIndex('by_endpoint', (q) => q.eq('endpoint', args.endpoint))
       .order('desc')
-      .take(args.limit ?? 100);
+      .take(take);
   },
 });
 
-// Get usage summary for dashboard
+// Get usage summary for dashboard (SyncBoard admin only)
 export const getSummary = query({
   args: {
+    sessionToken: v.string(),
     apiKeyId: v.optional(v.id('apiKeys')),
     days: v.optional(v.number()),
   },
+  returns: summaryValidator,
   handler: async (ctx, args) => {
-    const days = args.days ?? 7;
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const days = Math.min(Math.max(args.days ?? 7, 1), 90);
     const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
 
-    // Get recent usage
-    let usageQuery = ctx.db.query('apiUsage').withIndex('by_timestamp');
-
-    const usage = await usageQuery
-      .filter((q) => q.gte(q.field('timestamp'), cutoff))
+    const usage = await ctx.db
+      .query('apiUsage')
+      .withIndex('by_timestamp', (q) => q.gte('timestamp', cutoff))
       .take(10000);
 
-    // Filter by API key if specified
     const filtered = args.apiKeyId
       ? usage.filter((u) => u.apiKeyId === args.apiKeyId)
       : usage;
 
-    // Calculate summary
     const totalRequests = filtered.length;
-    const successfulRequests = filtered.filter((u) => u.statusCode >= 200 && u.statusCode < 300).length;
+    const successfulRequests = filtered.filter(
+      (u) => u.statusCode >= 200 && u.statusCode < 300
+    ).length;
     const failedRequests = totalRequests - successfulRequests;
     const totalTokens = filtered.reduce((sum, u) => sum + (u.tokensUsed ?? 0), 0);
     const totalInputTokens = filtered.reduce((sum, u) => sum + (u.inputTokens ?? 0), 0);
     const totalOutputTokens = filtered.reduce((sum, u) => sum + (u.outputTokens ?? 0), 0);
-    const avgDurationMs = totalRequests > 0
-      ? filtered.reduce((sum, u) => sum + u.durationMs, 0) / totalRequests
-      : 0;
+    const avgDurationMs =
+      totalRequests > 0
+        ? filtered.reduce((sum, u) => sum + u.durationMs, 0) / totalRequests
+        : 0;
 
-    // Group by endpoint
     const byEndpoint: Record<string, number> = {};
     for (const u of filtered) {
       byEndpoint[u.endpoint] = (byEndpoint[u.endpoint] ?? 0) + 1;
     }
 
-    // Group by day
     const byDay: Record<string, { requests: number; tokens: number }> = {};
     for (const u of filtered) {
       const day = new Date(u.timestamp).toISOString().split('T')[0];
@@ -144,33 +213,31 @@ export const getSummary = query({
 // Aggregate usage into summary table (called by cron)
 export const aggregate = internalMutation({
   args: {},
+  returns: v.object({ processed: v.number(), date: v.string() }),
   handler: async (ctx) => {
     const today = new Date().toISOString().split('T')[0];
     const dayStart = new Date(today).getTime();
     const dayEnd = dayStart + 24 * 60 * 60 * 1000;
 
-    // Get all usage for today
     const usage = await ctx.db
       .query('apiUsage')
-      .withIndex('by_timestamp')
-      .filter((q) =>
-        q.and(
-          q.gte(q.field('timestamp'), dayStart),
-          q.lt(q.field('timestamp'), dayEnd)
-        )
+      .withIndex('by_timestamp', (q) =>
+        q.gte('timestamp', dayStart).lt('timestamp', dayEnd)
       )
       .take(10000);
 
-    // Group by API key
-    const byKey: Record<string, {
-      total: number;
-      success: number;
-      failed: number;
-      tokens: number;
-      inputTokens: number;
-      outputTokens: number;
-      totalDuration: number;
-    }> = {};
+    const byKey: Record<
+      string,
+      {
+        total: number;
+        success: number;
+        failed: number;
+        tokens: number;
+        inputTokens: number;
+        outputTokens: number;
+        totalDuration: number;
+      }
+    > = {};
 
     for (const u of usage) {
       const keyId = u.apiKeyId;
@@ -198,12 +265,12 @@ export const aggregate = internalMutation({
       byKey[keyId].totalDuration += u.durationMs;
     }
 
-    // Update or create summary records
     for (const [keyId, stats] of Object.entries(byKey)) {
+      const typedKeyId = keyId as Id<'apiKeys'>;
       const existing = await ctx.db
         .query('apiUsageSummary')
         .withIndex('by_apiKey_date', (q) =>
-          q.eq('apiKeyId', keyId as any).eq('date', today)
+          q.eq('apiKeyId', typedKeyId).eq('date', today)
         )
         .first();
 
@@ -222,7 +289,7 @@ export const aggregate = internalMutation({
         });
       } else {
         await ctx.db.insert('apiUsageSummary', {
-          apiKeyId: keyId as any,
+          apiKeyId: typedKeyId,
           date: today,
           totalRequests: stats.total,
           successfulRequests: stats.success,
@@ -240,14 +307,17 @@ export const aggregate = internalMutation({
   },
 });
 
-// Get daily summaries for an API key
+// Get daily summaries for an API key (SyncBoard admin only)
 export const getDailySummaries = query({
   args: {
+    sessionToken: v.string(),
     apiKeyId: v.id('apiKeys'),
     days: v.optional(v.number()),
   },
+  returns: v.array(dailySummaryValidator),
   handler: async (ctx, args) => {
-    const limit = args.days ?? 30;
+    await requireSyncboardSession(ctx, args.sessionToken);
+    const limit = Math.min(Math.max(args.days ?? 30, 1), 90);
 
     return await ctx.db
       .query('apiUsageSummary')
@@ -263,35 +333,35 @@ export const getSummaryForKey = internalQuery({
     apiKeyId: v.id('apiKeys'),
     days: v.optional(v.number()),
   },
+  returns: summaryValidator,
   handler: async (ctx, args) => {
-    const days = args.days ?? 7;
+    const days = Math.min(Math.max(args.days ?? 7, 1), 90);
     const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
 
-    // Get recent usage for this key
     const usage = await ctx.db
       .query('apiUsage')
       .withIndex('by_apiKey', (q) => q.eq('apiKeyId', args.apiKeyId))
       .filter((q) => q.gte(q.field('timestamp'), cutoff))
       .take(10000);
 
-    // Calculate summary
     const totalRequests = usage.length;
-    const successfulRequests = usage.filter((u) => u.statusCode >= 200 && u.statusCode < 300).length;
+    const successfulRequests = usage.filter(
+      (u) => u.statusCode >= 200 && u.statusCode < 300
+    ).length;
     const failedRequests = totalRequests - successfulRequests;
     const totalTokens = usage.reduce((sum, u) => sum + (u.tokensUsed ?? 0), 0);
     const totalInputTokens = usage.reduce((sum, u) => sum + (u.inputTokens ?? 0), 0);
     const totalOutputTokens = usage.reduce((sum, u) => sum + (u.outputTokens ?? 0), 0);
-    const avgDurationMs = totalRequests > 0
-      ? usage.reduce((sum, u) => sum + u.durationMs, 0) / totalRequests
-      : 0;
+    const avgDurationMs =
+      totalRequests > 0
+        ? usage.reduce((sum, u) => sum + u.durationMs, 0) / totalRequests
+        : 0;
 
-    // Group by endpoint
     const byEndpoint: Record<string, number> = {};
     for (const u of usage) {
       byEndpoint[u.endpoint] = (byEndpoint[u.endpoint] ?? 0) + 1;
     }
 
-    // Group by day
     const byDay: Record<string, { requests: number; tokens: number }> = {};
     for (const u of usage) {
       const day = new Date(u.timestamp).toISOString().split('T')[0];
@@ -320,19 +390,16 @@ export const getSummaryForKey = internalQuery({
 // Cleanup old usage logs (called by cron)
 export const cleanup = internalMutation({
   args: {},
+  returns: v.object({ deleted: v.number() }),
   handler: async (ctx) => {
-    // Keep 30 days of detailed logs
     const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
 
     const oldLogs = await ctx.db
       .query('apiUsage')
-      .withIndex('by_timestamp')
-      .filter((q) => q.lt(q.field('timestamp'), cutoff))
+      .withIndex('by_timestamp', (q) => q.lt('timestamp', cutoff))
       .take(1000);
 
-    for (const log of oldLogs) {
-      await ctx.db.delete(log._id);
-    }
+    await Promise.all(oldLogs.map((log) => ctx.db.delete(log._id)));
 
     return { deleted: oldLogs.length };
   },

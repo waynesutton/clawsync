@@ -1,6 +1,7 @@
 import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoard Analytics Page
@@ -8,8 +9,9 @@ import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
  * AI-powered weekly analytics with anomaly detection, trends, and recommendations.
  */
 export function SyncBoardAnalytics() {
-  const latest = useQuery(api.analyticsReport.getLatest);
-  const reports = useQuery(api.analyticsReport.list, { limit: 10 });
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const latest = useQuery(api.analyticsReport.getLatest, hasToken ? { sessionToken: token } : 'skip');
+  const reports = useQuery(api.analyticsReport.list, hasToken ? { sessionToken: token, limit: 10 } : 'skip');
   const triggerManual = useMutation(api.analyticsReport.triggerManual);
 
   const parseJson = (json: string) => {
@@ -29,7 +31,17 @@ export function SyncBoardAnalytics() {
             or can be triggered manually. Includes anomaly detection, trend analysis,
             and actionable recommendations.
           </p>
-          <button className="btn btn-primary" onClick={() => triggerManual()}>
+          <button
+            className="btn btn-primary"
+            onClick={async () => {
+              if (!token) return;
+              try {
+                await triggerManual({ sessionToken: token });
+              } catch (err) {
+                handleAuthError(err);
+              }
+            }}
+          >
             Generate Report Now
           </button>
         </div>

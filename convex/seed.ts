@@ -1,17 +1,20 @@
-import { mutation } from './_generated/server';
+import { internalMutation } from './_generated/server';
+import { v } from 'convex/values';
 
 /**
- * Seed the database with initial data.
- * Run this once after setting up Convex:
+ * Seed the database with initial data (internal CLI only).
+ * Run once after setting up Convex:
  *
  *   npx convex run seed:all
  */
 
-export const all = mutation({
+export const all = internalMutation({
   args: {},
+  returns: v.object({
+    success: v.boolean(),
+    message: v.string(),
+  }),
   handler: async (ctx) => {
-    // Read soul document from content folder would be done here
-    // For now, use a default value
     const defaultSoul = `# Soul Document
 
 ## Identity
@@ -54,7 +57,6 @@ My knowledge comes from what my owner has configured. This includes:
 If I don't have a confident answer, I'll say that upfront. I'd rather point
 you to my owner directly than give you wrong information.`;
 
-    // Seed agent config
     const existingConfig = await ctx.db.query('agentConfig').first();
     if (!existingConfig) {
       await ctx.db.insert('agentConfig', {
@@ -78,7 +80,6 @@ you to my owner directly than give you wrong information.`;
       });
     }
 
-    // Seed model providers
     const providers = [
       {
         providerId: 'anthropic',
@@ -91,7 +92,7 @@ you to my owner directly than give you wrong information.`;
       {
         providerId: 'openai',
         displayName: 'OpenAI',
-        baseUrl: 'https://api.openai.com',
+        baseUrl: 'https://api.openai.com/v1',
         apiKeyEnvVar: 'OPENAI_API_KEY',
         enabled: false,
         rateLimitPerMinute: 100,
@@ -120,7 +121,6 @@ you to my owner directly than give you wrong information.`;
       }
     }
 
-    // Seed skill templates
     const templates = [
       {
         templateId: 'api-caller',
@@ -175,7 +175,6 @@ you to my owner directly than give you wrong information.`;
       }
     }
 
-    // Seed rate limit configs
     const rateLimits = [
       { scope: 'publicChat', maxRequests: 10, windowMs: 60_000 },
       { scope: 'channelUser', maxRequests: 20, windowMs: 60_000 },
@@ -197,7 +196,6 @@ you to my owner directly than give you wrong information.`;
       }
     }
 
-    // Seed channel configs
     const channels = [
       { channelType: 'telegram', displayName: 'Telegram' },
       { channelType: 'whatsapp', displayName: 'WhatsApp' },

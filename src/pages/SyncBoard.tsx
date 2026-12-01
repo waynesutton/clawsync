@@ -25,6 +25,7 @@ import {
   Key,
 } from '@phosphor-icons/react';
 import './SyncBoard.css';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 const navItems = [
   { path: '/syncboard', label: 'Overview', Icon: ChartBar },
@@ -52,10 +53,11 @@ const navItems = [
 
 export function SyncBoard() {
   const location = useLocation();
-  const agentConfig = useQuery(api.agentConfig.get);
-  const skills = useQuery(api.skillRegistry.list);
-  const activities = useQuery(api.activityLog.list, { limit: 10 });
-  const agents = useQuery(api.agents.list);
+  const { token, hasToken } = useSyncboardToken();
+  const agentConfig = useQuery(api.agentConfig.get, hasToken ? { sessionToken: token } : 'skip');
+  const skills = useQuery(api.skillRegistry.list, hasToken ? { sessionToken: token } : 'skip');
+  const activities = useQuery(api.activityLog.list, hasToken ? { sessionToken: token, limit: 10 } : 'skip');
+  const agents = useQuery(api.agents.list, hasToken ? { sessionToken: token } : 'skip');
 
   const activeSkills = skills?.filter((s) => s.status === 'active' && s.approved).length ?? 0;
   const pendingSkills = skills?.filter((s) => s.status === 'pending' || !s.approved).length ?? 0;

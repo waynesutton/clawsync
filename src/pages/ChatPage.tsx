@@ -26,7 +26,7 @@ export function ChatPage() {
     return stored ? (stored as Id<'agents'>) : null;
   });
 
-  const agentConfig = useQuery(api.agentConfig.get);
+  const agentConfig = useQuery(api.agentConfig.getPublicConfig);
   const uiConfig = agentConfig?.uiConfig ? JSON.parse(agentConfig.uiConfig) : null;
 
   useEffect(() => {

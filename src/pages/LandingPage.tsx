@@ -29,7 +29,7 @@ import {
 export function LandingPage() {
   // Fetch public activity feed
   const publicActivity = useQuery(api.activityLog.listPublic, { limit: 10 });
-  const agentConfig = useQuery(api.agentConfig.get);
+  const agentConfig = useQuery(api.agentConfig.getPublicConfig);
   // Fetch tweets to display on landing (if enabled in SyncBoard)
   const landingTweets = useQuery(api.xTwitter.getLandingTweets, { limit: 5 });
 

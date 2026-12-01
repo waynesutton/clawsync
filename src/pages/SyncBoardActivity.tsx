@@ -2,6 +2,7 @@ import React from 'react';
 import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 import {
   ChatCircle,
   Lightning,
@@ -11,8 +12,15 @@ import {
 } from '@phosphor-icons/react';
 
 export function SyncBoardActivity() {
-  const activities = useQuery(api.activityLog.list, { limit: 100 });
-  const securityFailures = useQuery(api.skillInvocations.listSecurityFailures, { limit: 20 });
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const activities = useQuery(
+    api.activityLog.list,
+    hasToken ? { sessionToken: token, limit: 100 } : 'skip'
+  );
+  const securityFailures = useQuery(
+    api.skillInvocations.listSecurityFailures,
+    hasToken ? { sessionToken: token, limit: 20 } : 'skip'
+  );
   const updateVisibility = useMutation(api.activityLog.updateVisibility);
 
   const formatTime = (timestamp: number) => {
@@ -70,10 +78,18 @@ export function SyncBoardActivity() {
                       <td>
                         <button
                           className="btn btn-ghost btn-sm"
-                          onClick={() => updateVisibility({
-                            id: activity._id,
-                            visibility: activity.visibility === 'public' ? 'private' : 'public',
-                          })}
+                          onClick={async () => {
+                            if (!token) return;
+                            try {
+                              await updateVisibility({
+                                sessionToken: token,
+                                id: activity._id,
+                                visibility: activity.visibility === 'public' ? 'private' : 'public',
+                              });
+                            } catch (err) {
+                              handleAuthError(err);
+                            }
+                          }}
                         >
                           Toggle
                         </button>

@@ -4,6 +4,8 @@ import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
 import { AgentCard } from '../components/agents/AgentCard';
 import { Plus } from '@phosphor-icons/react';
+import { Id } from '../../convex/_generated/dataModel';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 /**
  * SyncBoardAgents
@@ -13,8 +15,9 @@ import { Plus } from '@phosphor-icons/react';
  */
 
 export function SyncBoardAgents() {
-  const agents = useQuery(api.agents.list);
-  const souls = useQuery(api.souls.list);
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
+  const agents = useQuery(api.agents.list, hasToken ? { sessionToken: token } : 'skip');
+  const souls = useQuery(api.souls.list, hasToken ? { sessionToken: token } : 'skip');
   const createAgent = useMutation(api.agents.create);
   const [showCreate, setShowCreate] = useState(false);
 
@@ -26,17 +29,22 @@ export function SyncBoardAgents() {
   const [soulId, setSoulId] = useState<string>('');
 
   const handleCreate = async () => {
-    if (!name.trim()) return;
-    await createAgent({
-      name: name.trim(),
-      description: description.trim() || undefined,
-      model,
-      modelProvider,
-      soulId: soulId ? (soulId as any) : undefined,
-    });
-    setName('');
-    setDescription('');
-    setShowCreate(false);
+    if (!name.trim() || !token) return;
+    try {
+      await createAgent({
+        sessionToken: token,
+        name: name.trim(),
+        description: description.trim() || undefined,
+        model,
+        modelProvider,
+        soulId: soulId ? (soulId as Id<'souls'>) : undefined,
+      });
+      setName('');
+      setDescription('');
+      setShowCreate(false);
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   return (

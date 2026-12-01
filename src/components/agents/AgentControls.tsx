@@ -9,6 +9,7 @@ import {
   Brain,
 } from '@phosphor-icons/react';
 import { useState } from 'react';
+import { useSyncboardToken } from '../../hooks/useSyncboardToken';
 
 /**
  * AgentControls
@@ -30,6 +31,7 @@ export function AgentControls({
   mode,
   compact = false,
 }: AgentControlsProps) {
+  const { token, handleAuthError } = useSyncboardToken();
   const updateMode = useMutation(api.agents.updateMode);
   const updateStatus = useMutation(api.agents.updateStatus);
   const [isPending, setIsPending] = useState(false);
@@ -37,18 +39,20 @@ export function AgentControls({
   const handleAction = async (
     action: 'auto' | 'paused' | 'single_task' | 'think_to_continue' | 'restart'
   ) => {
-    if (isPending) return;
+    if (isPending || !token) return;
     setIsPending(true);
     try {
       if (action === 'restart') {
-        await updateStatus({ agentId, status: 'idle' });
-        await updateMode({ agentId, mode: 'auto' });
+        await updateStatus({ sessionToken: token, agentId, status: 'idle' });
+        await updateMode({ sessionToken: token, agentId, mode: 'auto' });
       } else {
-        await updateMode({ agentId, mode: action });
+        await updateMode({ sessionToken: token, agentId, mode: action });
         if (action === 'auto') {
-          await updateStatus({ agentId, status: 'running' });
+          await updateStatus({ sessionToken: token, agentId, status: 'running' });
         }
       }
+    } catch (err) {
+      handleAuthError(err);
     } finally {
       setIsPending(false);
     }

@@ -4,16 +4,24 @@ import { useQuery, useMutation, useAction } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { SyncBoardLayout } from '../components/syncboard/SyncBoardLayout';
 import type { Id } from '../../convex/_generated/dataModel';
+import { useSyncboardToken } from '../hooks/useSyncboardToken';
 
 export function SyncBoardSkills() {
+  const { token, hasToken, handleAuthError } = useSyncboardToken();
   const [activeTab, setActiveTab] = useState<'installed' | 'browse' | 'sources'>('installed');
-  const skills = useQuery(api.skillRegistry.list);
+  const skills = useQuery(api.skillRegistry.list, hasToken ? { sessionToken: token } : 'skip');
   const approveSkill = useMutation(api.skillRegistry.approve);
   const rejectSkill = useMutation(api.skillRegistry.reject);
 
   // Marketplace state
-  const availableSkills = useQuery(api.skillsMarketplace.listAvailable, {});
-  const sources = useQuery(api.skillsMarketplace.listSources);
+  const availableSkills = useQuery(
+    api.skillsMarketplace.listAvailable,
+    hasToken ? { sessionToken: token } : 'skip'
+  );
+  const sources = useQuery(
+    api.skillsMarketplace.listSources,
+    hasToken ? { sessionToken: token } : 'skip'
+  );
   const activateSkill = useMutation(api.skillsMarketplace.activateSkill);
   const deactivateSkill = useMutation(api.skillsMarketplace.deactivateSkill);
   const addSource = useMutation(api.skillsMarketplace.addSource);
@@ -49,17 +57,28 @@ export function SyncBoardSkills() {
   };
 
   const handleAddSource = async () => {
-    if (!newSourceName || !newSourceUrl) return;
-    await addSource({ name: newSourceName, sourceType: newSourceType, url: newSourceUrl });
-    setNewSourceName('');
-    setNewSourceUrl('');
+    if (!newSourceName || !newSourceUrl || !token) return;
+    try {
+      await addSource({
+        sessionToken: token,
+        name: newSourceName,
+        sourceType: newSourceType,
+        url: newSourceUrl,
+      });
+      setNewSourceName('');
+      setNewSourceUrl('');
+    } catch (err) {
+      handleAuthError(err);
+    }
   };
 
   const handleSync = async (sourceId: Id<'externalSkillSources'>) => {
+    if (!token) return;
     setSyncing(sourceId);
     try {
-      await syncSource({ sourceId });
+      await syncSource({ sessionToken: token, sourceId });
     } catch (err) {
+      if (handleAuthError(err)) return;
       console.error('Sync failed:', err);
     } finally {
       setSyncing(null);
@@ -131,8 +150,8 @@ export function SyncBoardSkills() {
                       </Link>
                       {!skill.approved && (
                         <>
-                          <button className="btn btn-primary btn-sm" onClick={() => approveSkill({ id: skill._id })}>Approve</button>
-                          <button className="btn btn-ghost btn-sm" onClick={() => rejectSkill({ id: skill._id })}>Reject</button>
+                          <button className="btn btn-primary btn-sm" onClick={() => token && approveSkill({ sessionToken: token, id: skill._id })}>Approve</button>
+                          <button className="btn btn-ghost btn-sm" onClick={() => token && rejectSkill({ sessionToken: token, id: skill._id })}>Reject</button>
                         </>
                       )}
                     </div>
@@ -169,12 +188,12 @@ export function SyncBoardSkills() {
                     {skill.author && <div className="skill-meta"><span>By: {skill.author}</span></div>}
                     <div className="skill-actions">
                       {skill.status === 'available' && (
-                        <button className="btn btn-primary btn-sm" onClick={() => activateSkill({ importedSkillId: skill._id })}>Activate</button>
+                        <button className="btn btn-primary btn-sm" onClick={() => token && activateSkill({ sessionToken: token, importedSkillId: skill._id })}>Activate</button>
                       )}
                       {skill.status === 'active' && (
-                        <button className="btn btn-ghost btn-sm" onClick={() => deactivateSkill({ importedSkillId: skill._id })}>Deactivate</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => token && deactivateSkill({ sessionToken: token, importedSkillId: skill._id })}>Deactivate</button>
                       )}
-                      {skill.sourceUrl && (
+                      {skill.sourceUrl && /^https?:\/\//i.test(skill.sourceUrl) && (
                         <a href={skill.sourceUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">Source</a>
                       )}
                     </div>
@@ -228,7 +247,7 @@ export function SyncBoardSkills() {
                       <button className="btn btn-secondary btn-sm" style={{ padding: 'var(--space-1) var(--space-3)', fontSize: 'var(--text-xs)' }} onClick={() => handleSync(source._id)} disabled={syncing === source._id}>
                         {syncing === source._id ? 'Syncing...' : 'Sync'}
                       </button>
-                      <button className="btn btn-ghost btn-sm" style={{ padding: 'var(--space-1) var(--space-3)', fontSize: 'var(--text-xs)' }} onClick={() => removeSource({ id: source._id })}>Remove</button>
+                      <button className="btn btn-ghost btn-sm" style={{ padding: 'var(--space-1) var(--space-3)', fontSize: 'var(--text-xs)' }} onClick={() => token && removeSource({ sessionToken: token, id: source._id })}>Remove</button>
                     </div>
                   </div>
                 ))}
